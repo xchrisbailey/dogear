@@ -25,6 +25,7 @@ struct PDFReaderView: View {
             }
         }
         .statusBarHidden(!showsBar)
+        .readingScreen(showsControls: showsBar)
         .sheet(isPresented: $isShowingContents) {
             ContentsView(tableOfContents: model.tableOfContents) { await model.go(to: $0) }
         }

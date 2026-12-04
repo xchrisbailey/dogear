@@ -12,6 +12,10 @@ struct SettingsView: View {
     /// The same values the reader's own sheet edits, so the two never disagree.
     @State private var reading = ReadingPreferences.load()
     @State private var listening = ListeningPreferences.load()
+    @AppStorage(ScreenPreferences.keepAwakeKey) private var keepAwake = false
+    @AppStorage(ScreenPreferences.setsBrightnessKey) private var setsBrightness = false
+    @AppStorage(ScreenPreferences.brightnessKey) private var brightness = ScreenPreferences.defaultBrightness
+    @AppStorage(ScreenPreferences.dimmingKey) private var dimming = 0.0
     /// The root reads the same key, so a new theme shows at once, even mid-listen.
     @AppStorage(AppearancePreferences.themeKey) private var storedTheme: String?
     @Environment(\.palette) private var palette
@@ -32,6 +36,7 @@ struct SettingsView: View {
                     }
                     SettingsSection("Account") { account }
                     SettingsSection("Reading") { readingRows }
+                    SettingsSection("Screen While Reading") { screenRows }
                     SettingsSection("Listening") { listeningRows }
                     if model.downloadList.canDownload || !model.downloadList.downloads.isEmpty {
                         SettingsSection("Downloads") { downloads }
@@ -164,6 +169,36 @@ struct SettingsView: View {
             .labelsHidden()
         }
         .disabled(reading.scroll == true)
+    }
+
+    // MARK: Screen while reading
+
+    @ViewBuilder private var screenRows: some View {
+        SettingsRow {
+            Toggle("Keep screen on", isOn: $keepAwake)
+                .tint(palette.paperAction)
+        }
+        RowRule()
+        SettingsRow {
+            Toggle("Set brightness", isOn: $setsBrightness)
+                .tint(palette.paperAction)
+        }
+        if setsBrightness {
+            SettingsRow {
+                Image(systemName: "sun.min").foregroundStyle(palette.inkSecondary)
+                Slider(value: $brightness, in: 0 ... 1)
+                    .accessibilityLabel("Brightness")
+                Image(systemName: "sun.max").foregroundStyle(palette.inkSecondary)
+            }
+        }
+        RowRule()
+        SettingsRow {
+            Text("Dim page")
+            Spacer()
+            Slider(value: $dimming, in: 0 ... ScreenPreferences.maxDimming)
+                .frame(maxWidth: 180)
+                .accessibilityLabel("Dim page")
+        }
     }
 
     // MARK: Listening

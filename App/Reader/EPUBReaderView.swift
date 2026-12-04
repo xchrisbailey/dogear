@@ -36,6 +36,7 @@ struct EPUBReaderView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsBar)
         .statusBarHidden(!showsBar)
+        .readingScreen(showsControls: showsBar)
         .sheet(isPresented: $isShowingContents) {
             ContentsView(tableOfContents: model.tableOfContents) { await model.go(to: $0) }
         }
@@ -204,9 +205,35 @@ private struct ReadingSettingsView: View {
                     }
                 }
                 .disabled(preferences.scroll == true)
+                Section("Screen") { ScreenSettingsRows() }
             }
             .navigationTitle("Reading Settings")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+/// The screen choices in the reader's sheet, where the page shows the effect as it changes.
+private struct ScreenSettingsRows: View {
+    @AppStorage(ScreenPreferences.keepAwakeKey) private var keepAwake = false
+    @AppStorage(ScreenPreferences.setsBrightnessKey) private var setsBrightness = false
+    @AppStorage(ScreenPreferences.brightnessKey) private var brightness = ScreenPreferences.defaultBrightness
+    @AppStorage(ScreenPreferences.dimmingKey) private var dimming = 0.0
+
+    var body: some View {
+        Toggle("Keep screen on", isOn: $keepAwake)
+        Toggle("Set brightness", isOn: $setsBrightness)
+        if setsBrightness {
+            Slider(value: $brightness, in: 0 ... 1) { Text("Brightness") } minimumValueLabel: {
+                Image(systemName: "sun.min")
+            } maximumValueLabel: {
+                Image(systemName: "sun.max")
+            }
+        }
+        LabeledContent("Dim page") {
+            Slider(value: $dimming, in: 0 ... ScreenPreferences.maxDimming)
+                .frame(maxWidth: 200)
+                .accessibilityLabel("Dim page")
         }
     }
 }
