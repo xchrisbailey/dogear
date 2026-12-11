@@ -29,3 +29,25 @@ public enum AppTheme: String, Sendable, CaseIterable {
     /// Whether the canvas behind the navigation bar is dark, so its glyphs are light.
     public var hasDarkCanvas: Bool { self == .bookcloth }
 }
+
+/// How the Library shows its Books: as spines on a bookcase and cassettes in a rack, or as a
+/// plain list of rows. Chosen under Settings → Appearance.
+public enum LibraryAppearance: String, Sendable, CaseIterable {
+    case bookshelf
+    case list
+
+    public static let standard = LibraryAppearance.bookshelf
+
+    /// From what the device saved. Nothing saved, or a value this Dogear doesn't know, is the
+    /// bookshelf.
+    public init(stored: String?) {
+        self = stored.flatMap(Self.init(rawValue:)) ?? .standard
+    }
+
+    public var name: String {
+        switch self {
+        case .bookshelf: "Bookshelf"
+        case .list: "Simple list"
+        }
+    }
+}

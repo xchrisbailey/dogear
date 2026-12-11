@@ -132,10 +132,12 @@ nonisolated extension EnvironmentValues {
     }
 }
 
-/// The app theme saved on this device.
+/// The app theme and Library layout saved on this device.
 enum AppearancePreferences {
     /// Read through `@AppStorage` at the root and in Settings, so a change shows at once.
     static let themeKey = "app.theme"
+    /// Read through `@AppStorage` in the Library and Settings, so switching takes effect at once.
+    static let libraryKey = "app.library"
 }
 
 extension View {

@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(ScreenPreferences.dimmingKey) private var dimming = 0.0
     /// The root reads the same key, so a new theme shows at once, even mid-listen.
     @AppStorage(AppearancePreferences.themeKey) private var storedTheme: String?
+    @AppStorage(AppearancePreferences.libraryKey) private var storedLibrary: String?
     @Environment(\.palette) private var palette
     @State private var isShowingDownloads = false
 
@@ -33,6 +34,15 @@ struct SettingsView: View {
                         .accessibilityAddTraits(.isHeader)
                     SettingsSection("Appearance") {
                         ThemeTiles(selection: Binding { AppTheme(stored: storedTheme) } set: { storedTheme = $0.rawValue })
+                        RowRule()
+                        SettingsRow {
+                            Text("Library")
+                            Spacer()
+                            PaperSegments(
+                                selection: Binding { LibraryAppearance(stored: storedLibrary) } set: { storedLibrary = $0.rawValue },
+                                choices: LibraryAppearance.allCases.map { ($0.name, $0) }
+                            )
+                        }
                     }
                     SettingsSection("Account") { account }
                     SettingsSection("Reading") { readingRows }

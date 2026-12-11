@@ -63,6 +63,16 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         return [reflowing, pdf].compactMap(\.self)
     }
 
+    /// The Book files a tap can open under `kind`: readable ebook files, an audiobook, or both.
+    public func openableFiles(showing kind: BookKind = .all) -> [BookFile] {
+        let audiobook = files.first { $0.format == .audiobook && $0.isSupported }
+        return switch kind {
+        case .all: readableFiles + [audiobook].compactMap(\.self)
+        case .ebooks: readableFiles
+        case .audiobooks: [audiobook].compactMap(\.self)
+        }
+    }
+
     /// Ignores case and accents, so "bronte" finds "Brontë".
     func matches(_ word: String) -> Bool {
         ([title] + authors).contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
