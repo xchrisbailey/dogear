@@ -22,6 +22,7 @@ struct LibraryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.palette) private var palette
+    @AppStorage(AppearancePreferences.libraryKey) private var storedLibrary: String?
     @State private var downloadProblem: String?
     @State private var coverColors = CoverColors()
     /// The scroll view's width, which decides how many spines and cases a shelf holds.
@@ -52,6 +53,8 @@ struct LibraryView: View {
     /// At accessibility text sizes a shelf would hold one Book, so each gets a row instead.
     private var usesRows: Bool { typeSize.isAccessibilitySize }
 
+    private var showsSimpleList: Bool { LibraryAppearance(stored: storedLibrary) == .list }
+
     var body: some View {
         let shelved = ebooks
         let racked = audiobooks
@@ -79,7 +82,7 @@ struct LibraryView: View {
                     .padding(.horizontal, Self.inset)
                     .padding(.bottom, 16)
                 }
-                if !shelved.isEmpty || !racked.isEmpty {
+                if !books.isEmpty {
                     TipView(CatalogCardTip())
                         .tipBackground(palette.raised)
                         .tint(palette.paperAction)
@@ -97,50 +100,82 @@ struct LibraryView: View {
                         .padding(.vertical, 40)
                 }
                 if !continuing.isEmpty {
-                    continueShelf(continuing)
+                    continueShelf(continuing, onShelf: !showsSimpleList)
                 }
-                if !shelved.isEmpty {
-                    if headed { headingShelf("Books") }
-                    if usesRows {
-                        ForEach(shelved) { book in
-                            BookRow(book: book, isAudiobook: false, throughBook: shelving.throughBook(book), library: library)
-                                .shelved(open: readAction(book)) { pull(book) }
+                if showsSimpleList {
+                    ForEach(books) { book in
+                        BookRow(
+                            book: book,
+                            cover: listCover(for: book),
+                            throughBook: shelving.throughBook(book),
+                            progressVerb: listProgressVerb(for: book),
+                            download: shelving.download(of: listFiles(of: book)),
+                            library: library
+                        )
+                        .shelved(open: openAction(book, showing: kind)) { pull(book) }
+                        .padding(.horizontal, Self.inset)
+                        .padding(.bottom, 10)
+                    }
+                } else {
+                    if !shelved.isEmpty {
+                        if headed { headingShelf("Books") }
+                        if usesRows {
+                            ForEach(shelved) { book in
+                                BookRow(
+                                    book: book,
+                                    cover: book.ebookCover ?? book.cover,
+                                    throughBook: shelving.throughBook(book),
+                                    progressVerb: "read",
+                                    download: shelving.download(of: book.files.filter { $0.format != .audiobook }),
+                                    library: library
+                                )
+                                .padding(.bottom, 8)
+                                .shelved(open: openAction(book, showing: .ebooks)) { pull(book) }
                                 .shelfRow()
-                        }
-                    } else {
-                        let spines = shelved.map(Self.spine(for:))
-                        // Keyed by a type of their own: shelves numbered 0, 11, … would otherwise share
-                        // ids with the cassettes' Book ids below, and the lazy stack then puts a shelf
-                        // in a cassette's place, leaving a gap with books drawn in it.
-                        ForEach(Self.fill(spines, width: shelfWidth), id: \.range.shelfID) { shelf in
-                            HStack(alignment: .bottom, spacing: Self.spineGap) {
-                                ForEach(shelf.range, id: \.self) { index in
-                                    spine(shelf.spines[index - shelf.range.lowerBound], of: shelved[index], shelving)
-                                }
                             }
-                            .shelfRow(minHeight: Spine.heights.upperBound + 14)
+                        } else {
+                            let spines = shelved.map(Self.spine(for:))
+                            // Keyed by a type of their own: shelves numbered 0, 11, … would otherwise share
+                            // ids with the cassettes' Book ids below, and the lazy stack then puts a shelf
+                            // in a cassette's place, leaving a gap with books drawn in it.
+                            ForEach(Self.fill(spines, width: shelfWidth), id: \.range.shelfID) { shelf in
+                                HStack(alignment: .bottom, spacing: Self.spineGap) {
+                                    ForEach(shelf.range, id: \.self) { index in
+                                        spine(shelf.spines[index - shelf.range.lowerBound], of: shelved[index], shelving)
+                                    }
+                                }
+                                .shelfRow(minHeight: Spine.heights.upperBound + 14)
+                            }
                         }
                     }
-                }
-                if !racked.isEmpty {
-                    if headed { headingShelf("Audiobooks") }
-                    if usesRows {
-                        ForEach(racked) { book in
-                            BookRow(book: book, isAudiobook: true, throughBook: shelving.throughBook(book), library: library)
-                                .shelved(open: playAction(book)) { pull(book) }
+                    if !racked.isEmpty {
+                        if headed { headingShelf("Audiobooks") }
+                        if usesRows {
+                            ForEach(racked) { book in
+                                BookRow(
+                                    book: book,
+                                    cover: book.audiobookCover ?? book.cover,
+                                    throughBook: shelving.throughBook(book),
+                                    progressVerb: "played",
+                                    download: shelving.download(of: book.files.filter { $0.format == .audiobook }),
+                                    library: library
+                                )
+                                .padding(.bottom, 8)
+                                .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
                                 .shelfRow()
-                        }
-                    } else {
-                        let columns = max(1, Int((shelfWidth + Self.caseGap) / (Self.caseMinWidth + Self.caseGap)))
-                        let caseWidth = (shelfWidth - Self.caseGap * CGFloat(columns - 1)) / CGFloat(columns)
-                        ForEach(Self.rows(of: racked, columns: columns), id: \.id) { row in
-                            HStack(alignment: .bottom, spacing: Self.caseGap) {
-                                ForEach(row.books) { book in
-                                    cassette(book, shelving)
-                                        .frame(width: max(caseWidth, 1))
-                                }
                             }
-                            .shelfRow()
+                        } else {
+                            let columns = max(1, Int((shelfWidth + Self.caseGap) / (Self.caseMinWidth + Self.caseGap)))
+                            let caseWidth = (shelfWidth - Self.caseGap * CGFloat(columns - 1)) / CGFloat(columns)
+                            ForEach(Self.rows(of: racked, columns: columns), id: \.id) { row in
+                                HStack(alignment: .bottom, spacing: Self.caseGap) {
+                                    ForEach(row.books) { book in
+                                        cassette(book, shelving)
+                                            .frame(width: max(caseWidth, 1))
+                                    }
+                                }
+                                .shelfRow()
+                            }
                         }
                     }
                 }
@@ -165,7 +200,7 @@ struct LibraryView: View {
                 CatalogCard(
                     book: pulled, library: library,
                     throughBook: pulled.throughBook(including: model.recordedPositions),
-                    openable: pulled.readableFiles + Self.openable(pulled, among: [.audiobook]),
+                    openable: pulled.openableFiles(),
                     downloadProblem: $downloadProblem,
                     open: { file in
                         self.pulled = nil
@@ -260,8 +295,8 @@ struct LibraryView: View {
 
     /// The Book files the reader was last in, most recent first: one card in view, the rest a
     /// swipe away, or stacked at accessibility text sizes.
-    private func continueShelf(_ entries: [ContinueEntry]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    @ViewBuilder private func continueShelf(_ entries: [ContinueEntry], onShelf: Bool) -> some View {
+        let cards = VStack(alignment: .leading, spacing: 10) {
             if usesRows {
                 VStack(spacing: 10) {
                     ForEach(entries) { entry in continueButton(entry) }
@@ -286,8 +321,14 @@ struct LibraryView: View {
                 .mask { Rectangle().padding(.vertical, -40) }
             }
         }
-        .padding(.top, 18)
-        .shelfRow(insetContent: false)
+        if onShelf {
+            cards
+                .padding(.top, 18)
+                .shelfRow(insetContent: false)
+        } else {
+            cards
+                .padding(.bottom, 4)
+        }
     }
 
     private func continueButton(_ entry: ContinueEntry) -> some View {
@@ -299,16 +340,40 @@ struct LibraryView: View {
         .buttonStyle(LiftsWhenPressed())
     }
 
-    /// One format opens; two or none shows the card, to pick or to see why not.
-    private func readAction(_ book: Book) -> (() -> Void)? {
-        let files = book.readableFiles
+    /// One openable format opens directly; two or none shows the catalog card, to pick or see why not.
+    private func openAction(_ book: Book, showing kind: BookKind) -> (() -> Void)? {
+        let files = book.openableFiles(showing: kind)
         guard files.count == 1 else { return nil }
         return { Task { await open(files[0], of: book) } }
     }
 
-    private func playAction(_ book: Book) -> (() -> Void)? {
-        guard let file = Self.openable(book, among: [.audiobook]).first else { return nil }
-        return { Task { await open(file, of: book) } }
+    private func listCover(for book: Book) -> Cover? {
+        switch kind {
+        case .all: book.cover
+        case .ebooks: book.ebookCover ?? book.cover
+        case .audiobooks: book.audiobookCover ?? book.cover
+        }
+    }
+
+    private func listFiles(of book: Book) -> [BookFile] {
+        switch kind {
+        case .all: book.files
+        case .ebooks: book.files.filter { $0.format != .audiobook }
+        case .audiobooks: book.files.filter { $0.format == .audiobook }
+        }
+    }
+
+    private func listProgressVerb(for book: Book) -> String? {
+        switch kind {
+        case .ebooks: return "read"
+        case .audiobooks: return "played"
+        case .all:
+            let hasEbook = book.files.contains { $0.format != .audiobook }
+            let hasAudio = book.files.contains { $0.format == .audiobook }
+            if hasEbook && !hasAudio { return "read" }
+            if hasAudio && !hasEbook { return "played" }
+            return nil
+        }
     }
 
     private func spine(_ spine: Spine, of book: Book, _ shelving: ShelvingLookup) -> some View {
@@ -318,7 +383,7 @@ struct LibraryView: View {
             library: library
         )
         // Reaching into the gap beside it, so a tap between two spines still lands on one.
-        .shelved(open: readAction(book), reach: Self.spineGap / 2) { pull(book) }
+        .shelved(open: openAction(book, showing: .ebooks), reach: Self.spineGap / 2) { pull(book) }
     }
 
     private func cassette(_ book: Book, _ shelving: ShelvingLookup) -> some View {
@@ -326,7 +391,7 @@ struct LibraryView: View {
             book: book, throughBook: shelving.throughBook(book),
             download: shelving.download(of: book.files.filter { $0.format == .audiobook })
         )
-        .shelved(open: playAction(book)) { pull(book) }
+        .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
     }
 
     /// A spine wide enough that its longest word fits across it at the standard type size, up
@@ -377,12 +442,6 @@ struct LibraryView: View {
         pulled = book
         // Found the card, so the tip pointing to it has done its job.
         CatalogCardTip().invalidate(reason: .actionPerformed)
-    }
-
-    /// The Book files a tap can open, one per format in `formats`' order.
-    private static func openable(_ book: Book, among formats: [BookFile.Format]) -> [BookFile] {
-        let supported = book.files.filter(\.isSupported)
-        return formats.compactMap { format in supported.first { $0.format == format } }
     }
 
     private func open(_ file: BookFile, of book: Book) async {
@@ -647,44 +706,96 @@ struct ProgressBar: View {
     }
 }
 
-/// A Book as a full-width row at accessibility text sizes: its cover, then its title, author and
-/// formats wrapping as far as they need.
+/// A Book as a full-width paper card row, used in the Simple list Library and at accessibility text sizes.
 private struct BookRow: View {
     let book: Book
-    let isAudiobook: Bool
+    let cover: Cover?
     let throughBook: Double?
+    let progressVerb: String?
+    let download: ShelfDownload
     let library: Library
 
     @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            CoverImage(cover: isAudiobook ? book.audiobookCover ?? book.cover : book.ebookCover ?? book.cover, title: book.title, library: library)
-                .frame(width: 64)
+            CoverImage(cover: cover, title: book.title, library: library)
+                .frame(width: 56, height: 84)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.title)
-                    .serifTitle(20, relativeTo: .title3)
+                    .serifTitle(18, relativeTo: .headline)
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 if !book.authors.isEmpty {
                     Text(book.authors.formatted(.list(type: .and)))
-                        .font(.body)
+                        .font(.subheadline)
                         .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 }
-                Text(BookFormats.labels(for: book.files).joined(separator: " · "))
-                    .font(.footnote)
-                    .foregroundStyle(palette.inkSecondary)
-                if let throughBook {
-                    Text("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) \(isAudiobook ? "played" : "read")")
+                HStack(spacing: 6) {
+                    Text(BookFormats.labels(for: book.files).joined(separator: " · "))
                         .font(.footnote)
                         .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    DownloadStateIndicator(download: download)
+                }
+                if let throughBook {
+                    HStack(spacing: 8) {
+                        ProgressBar(value: throughBook, track: palette.inkSecondary.opacity(0.25))
+                        Text(progressText(throughBook))
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSecondary)
+                            .fixedSize()
+                    }
+                    .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .paperCard(radius: 12)
-        .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
+    }
+
+    private func progressText(_ value: Double) -> String {
+        let percent = value.formatted(.percent.precision(.fractionLength(0)))
+        return progressVerb.map { "\(percent) \($0)" } ?? percent
+    }
+}
+
+private struct DownloadStateIndicator: View {
+    let download: ShelfDownload
+
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        switch download {
+        case .none:
+            EmptyView()
+        case .downloaded:
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(palette.accent)
+                .accessibilityLabel("Downloaded")
+        case let .downloading(progress):
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.down.circle")
+                Text(progress.formatted(.percent.precision(.fractionLength(0))))
+                    .monospacedDigit()
+            }
+            .font(.footnote)
+            .foregroundStyle(palette.paperAction)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Downloading, \(progress.formatted(.percent.precision(.fractionLength(0))))")
+        case .failed:
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(Theme.ribbon)
+                .accessibilityLabel("Download failed")
+        }
     }
 }
 
