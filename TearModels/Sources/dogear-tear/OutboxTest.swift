@@ -36,9 +36,6 @@ struct OutboxTest: TearTest {
 
     func state() -> OutboxState { OutboxState() }
 
-    /// The Server's stamp on this device's own push makes reading recorded during it look Stale.
-    static let ownPushMakesNewerReadingStale = TestFailure.knownBug("own-push-makes-newer-reading-stale", issue: "#51")
-
     func choices(_ w: World<OutboxState>) -> [Choice<OutboxAction>] {
         [
             .generated(name: "record", gen: g.object(["op": "record", "file": g.int(1, 2)]), weight: 4),
@@ -90,10 +87,8 @@ struct OutboxTest: TearTest {
         // Signing out with only flushes, catch-ups or web reading beside it: every order of the
         // round ends with nothing on the device.
         if ops.contains("signOut"), ops.allSatisfy({ ["signOut", "flush", "catchUp", "webRead"].contains($0) }) {
-            if !(seen.latest.isEmpty && seen.outbox.isEmpty) {
-                // A catch-up or flush whose fetch was out when the reader signed out adopts its answer after forget().
-                throw TestFailure.knownBug("fetch-outlives-sign-out", issue: "#52")
-            }
+            // A catch-up or flush whose fetch was out when the reader signed out must not adopt its
+            // answer after forget().
             try assert(
                 seen.latest.isEmpty && seen.outbox.isEmpty, "signed-out-leaves-nothing",
                 "after \(ops): latest \(seen.latest.map { "\($0.file):\($0.n ?? -1)" }), outbox \(seen.outbox.count)"
@@ -105,7 +100,6 @@ struct OutboxTest: TearTest {
         if !ops.contains("signOut"), !ops.contains("webRead") {
             for (file, ns) in w.state.recorded where ns.count == 1 {
                 let now = latest[Int(file)!]?.n
-                if let now, now < ns[0] { throw OutboxTest.ownPushMakesNewerReadingStale }
                 try assert(now == ns[0], "recorded-is-latest", "Book file \(file): recorded \(ns[0]) after \(ops), latest is \(now.map(String.init) ?? "none")")
             }
         }
@@ -115,7 +109,6 @@ struct OutboxTest: TearTest {
         if !w.state.signedOut {
             for (file, newest) in w.state.newestRecorded {
                 let now = latest[Int(file)!]?.n ?? 0
-                if now < newest { throw OutboxTest.ownPushMakesNewerReadingStale }
                 try assert(now >= newest, "own-reading-not-lost", "Book file \(file): latest is reading \(now), but reading \(newest) was recorded here after it")
             }
         }

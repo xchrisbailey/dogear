@@ -9,6 +9,13 @@ public actor Positions {
     private var flushing: Task<Result<Void, RequestError>, Never>?
     private var observers: [UUID: AsyncStream<Int>.Continuation] = [:]
     private var changeObservers: [UUID: AsyncStream<Void>.Continuation] = [:]
+    /// The last Position this device pushed, by Book file. The Server stamps a push with its own,
+    /// later time, so the Shared position it hands back looks like newer reading elsewhere; this
+    /// tells the reader's own reading apart from someone else's (ADR 0002).
+    private var lastPushed: [Int: Position.Location] = [:]
+    /// Bumped by `forget()`, so a catch-up or flush already waiting on the Server for the
+    /// signed-out account can't put its Shared position back on the device.
+    private var generation = 0
 
     public init(store: PositionStore, clock: any WallClock = SystemClock()) {
         cache = PositionCache(modelContainer: store.container)
@@ -46,15 +53,31 @@ public actor Positions {
     public func catchUp(
         _ format: BookFile.Format, bookID: Int, bookFileID: Int, from shared: SharedPositions
     ) async throws(RequestError) -> Position? {
+        let startGeneration = generation
         guard let newer = try await shared.latest(format, bookID: bookID, bookFileID: bookFileID) else { return nil }
-        if let local = await cache.position(bookFileID: bookFileID),
-           local.recordedAt >= newer.recordedAt || local.location.isSameSpot(as: newer.location) {
-            return nil
+        let local = await cache.position(bookFileID: bookFileID)
+        guard generation == startGeneration else { return nil }
+        if let local {
+            // As new here, or the same spot; and a Shared position this device pushed isn't reading
+            // elsewhere, even though the Server stamped it later.
+            guard local.recordedAt < newer.recordedAt, !local.location.isSameSpot(as: newer.location),
+                  isReadingElsewhere(newer, than: local)
+            else { return nil }
         }
         try? await cache.adopt(newer)
+        lastPushed[bookFileID] = nil
         await announceOutboxCount()
         announceChange()
         return newer
+    }
+
+    /// Whether the Server's `newer` Position is reading done elsewhere, rather than a Position
+    /// this device pushed that the Server stamped with its own, later time. Reading `position`'s
+    /// Book file on while its push was out leaves the Outbox holding a Position newer than the
+    /// stamp, which would otherwise look Stale and be dropped (ADR 0002).
+    private func isReadingElsewhere(_ newer: Position, than position: Position) -> Bool {
+        lastPushed[position.bookFileID]?.isSameSpot(as: newer.location) != true
+            && !newer.location.isSameSpot(as: position.location)
     }
 
     public func latest(bookFileID: Int) async -> Position? {
@@ -127,10 +150,12 @@ public actor Positions {
     }
 
     private func pushOutbox(to shared: SharedPositions) async -> Result<Void, RequestError> {
+        let startGeneration = generation
         // Fetched once per Book before any of its entries are pushed: each push moves the Book's
         // `lastReadTime`, which would make its other Book files' entries look stale.
         var progress: [Int: SharedPositions.Progress] = [:]
         for entry in await cache.outbox() {
+            guard generation == startGeneration else { return .success(()) }
             let position = entry.position
             do throws(RequestError) {
                 let held: SharedPositions.Progress
@@ -140,16 +165,21 @@ public actor Positions {
                     held = try await shared.progress(bookID: entry.bookID)
                     progress[entry.bookID] = held
                 }
+                guard generation == startGeneration else { return .success(()) }
                 if let newer = held.position(position.location.format, bookFileID: position.bookFileID),
-                   newer.recordedAt > position.recordedAt {
+                   newer.recordedAt > position.recordedAt, isReadingElsewhere(newer, than: position) {
                     // A Stale entry (ADR 0002): newer reading happened elsewhere, so that's where the reader is.
                     try? await cache.adopt(newer, replacing: position)
+                    lastPushed[position.bookFileID] = nil
                     announceChange()
                     continue
                 }
                 try await shared.push(position, bookID: entry.bookID)
+                guard generation == startGeneration else { return .success(()) }
+                lastPushed[position.bookFileID] = position.location
                 try? await cache.removeFromOutbox(position)
             } catch .notFound, .forbidden {
+                guard generation == startGeneration else { return .success(()) }
                 // The Book is gone or out of the reader's reach, so retrying can never succeed.
                 // The Position stays on the device.
                 try? await cache.removeFromOutbox(position)
@@ -164,6 +194,10 @@ public actor Positions {
     /// Drops every Position and the Outbox, so the next account or Server starts clean.
     /// The caller warns about a non-empty Outbox first.
     public func forget() async {
+        // Work already waiting on the Server answers for the account that's signing out, so it
+        // must not write to the cleared store when it returns.
+        generation += 1
+        lastPushed.removeAll()
         try? await cache.clear()
         await announceOutboxCount()
         announceChange()

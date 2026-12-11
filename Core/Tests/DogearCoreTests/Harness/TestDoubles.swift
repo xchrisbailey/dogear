@@ -13,6 +13,28 @@ final class TestClock: WallClock {
     func advance(by seconds: TimeInterval) { current.withLock { $0 += seconds } }
 }
 
+/// A request the fake Server holds until released, so a reply arrives while the device records
+/// a newer Position or signs out.
+final class HeldRequest: @unchecked Sendable {
+    private let arrived = Mutex(false)
+    private let releaseGate = DispatchSemaphore(value: 0)
+
+    var hasArrived: Bool { arrived.withLock { $0 } }
+
+    /// Parks the request until `release()`, which the test calls from its own thread.
+    func arriveAndWait() {
+        arrived.withLock { $0 = true }
+        releaseGate.wait()
+    }
+
+    func release() { releaseGate.signal() }
+
+    /// Waits for the request to be out, so the test's next step happens while it is.
+    func waitUntilArrived() async {
+        while !hasArrived { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+}
+
 /// Stands in for the Keychain, which needs entitlements `swift test` doesn't have.
 /// Share one instance between two `Account`s to simulate a relaunch.
 final class InMemoryTokenStore: TokenStore {
