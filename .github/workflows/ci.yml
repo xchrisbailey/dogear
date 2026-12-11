@@ -43,12 +43,17 @@ jobs:
             !.build/DD/Logs
             !.build/DD/Index.noindex
             Core/.build
-          key: build-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', 'Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Core/Package.swift') }}-${{ github.sha }}
+            TearModels/.build
+          key: build-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', 'Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Core/Package.swift', 'TearModels/Package.resolved') }}-${{ github.sha }}
           restore-keys: |
-            build-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', 'Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Core/Package.swift') }}-
+            build-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', 'Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Core/Package.swift', 'TearModels/Package.resolved') }}-
 
       - name: Seam 1 (Core)
         run: swift test --package-path Core
+
+      # Concurrent rounds against Core's actors; a failure prints a replay token.
+      - name: Tear models
+        run: scripts/tear.sh
 
       - run: brew install xcodegen
       # Seam 2 needs a simulator, whose cold boot takes 1.5 to 8 minutes on these runners, so
@@ -75,4 +80,5 @@ jobs:
             !.build/DD/Logs
             !.build/DD/Index.noindex
             Core/.build
+            TearModels/.build
           key: ${{ steps.cache.outputs.cache-primary-key }}
