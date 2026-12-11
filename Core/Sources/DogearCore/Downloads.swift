@@ -13,6 +13,8 @@ public actor Downloads {
     private var manifest: Manifest
     /// The access token each running transfer was sent with, to refresh it once if refused.
     private var sentTokens: [String: String] = [:]
+    /// Book files whose Download is being set up, before it has an entry and transfers to show.
+    private var starting: Set<Int> = []
     private var observers: [UUID: AsyncStream<DownloadList>.Continuation] = [:]
     private var published: DownloadList?
 
@@ -75,10 +77,14 @@ public actor Downloads {
     public func download(_ file: BookFile, of book: Book) async throws(DownloadError) {
         guard manifest.canDownload else { throw .notAllowed }
         guard file.isSupported, [.epub, .pdf, .audiobook].contains(file.format) || file.format.isConvertedToEPUB else { throw .notSupported }
+        // A second tap while the first is still asking the Server would add the Download twice.
+        guard !starting.contains(file.id) else { return }
         if manifest.entries.contains(where: { $0.bookFileID == file.id }) {
             try await retry(bookFileID: file.id)
             return
         }
+        starting.insert(file.id)
+        defer { starting.remove(file.id) }
         guard let server = await account.session?.server else { throw .request(.signedOut) }
         var entry = Entry(bookID: book.id, bookFileID: file.id, format: file.format, title: book.title, parts: [])
         let fileDownload = server.appending(path: file.id == book.primaryFileID
@@ -94,6 +100,10 @@ public actor Downloads {
             entry.parts = [Part(url: fileDownload, fileName: "book.\(file.format.rawValue)")]
         default:
             let info = try await audiobookInfo(bookID: book.id, server: server)
+            // A remove or sign-out during the fetch must not write the Download back.
+            guard starting.contains(file.id),
+                  !manifest.entries.contains(where: { $0.bookFileID == file.id })
+            else { return }
             try write(info.data, to: directory(of: file.id).appending(path: Self.infoName))
             if info.tracks.isEmpty {
                 entry.parts = [Part(url: fileDownload, fileName: info.wholeBookName, expectedBytes: info.totalSizeBytes ?? 0)]
@@ -108,6 +118,9 @@ public actor Downloads {
                 }
             }
         }
+        guard starting.contains(file.id),
+              !manifest.entries.contains(where: { $0.bookFileID == file.id })
+        else { return }
         manifest.entries.append(entry)
         save()
         for part in entry.parts {
@@ -124,6 +137,13 @@ public actor Downloads {
         else { return }
         manifest.entries[index].isFailed = false
         manifest.entries[index].failure = nil
+        // A new attempt gets new transfer IDs: a late failure or cancel from the last one would
+        // otherwise hit the retried part.
+        for part in manifest.entries[index].parts.indices where !manifest.entries[index].parts[part].isDone {
+            sentTokens[manifest.entries[index].parts[part].transferID] = nil
+            manifest.entries[index].parts[part].transferID = UUID().uuidString
+            manifest.entries[index].parts[part].hasRetried = false
+        }
         save()
         for part in manifest.entries[index].parts where !part.isDone {
             await start(part)
@@ -147,6 +167,7 @@ public actor Downloads {
     }
 
     private func start(_ part: Part) async {
+        guard isActive(transferID: part.transferID) else { return }
         let token: String
         do {
             token = try await account.accessToken()
@@ -154,14 +175,28 @@ public actor Downloads {
             fail(transferID: part.transferID, because: error == .needsSignIn ? .needsSignIn : .unreachable)
             return
         }
+        guard isActive(transferID: part.transferID) else { return }
         await send(part, token: token)
     }
 
     private func send(_ part: Part, token: String) async {
+        guard isActive(transferID: part.transferID) else { return }
         var request = URLRequest(url: part.url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         sentTokens[part.transferID] = token
         await transport.start(DownloadTransfer(id: part.transferID, request: request))
+        // Removed or failed while the transport was starting: nothing would collect the transfer.
+        if !isActive(transferID: part.transferID) {
+            sentTokens[part.transferID] = nil
+            await transport.cancel([part.transferID])
+        }
+    }
+
+    /// Whether a transfer is still worth running. Its Download can be removed or failed, or the
+    /// part finished, during an `await` in `start` or `send`.
+    private func isActive(transferID: String) -> Bool {
+        guard let (entry, part) = locate(transferID) else { return false }
+        return !manifest.entries[entry].isFailed && !manifest.entries[entry].parts[part].isDone
     }
 
     /// Starts again whatever the transport lost, such as transfers the system dropped when the
@@ -214,6 +249,7 @@ public actor Downloads {
                 fail(transferID: transferID, because: .needsSignIn)
                 return
             }
+            guard isActive(transferID: transferID) else { return }
             await send(retry, token: token)
         case 403:
             // The admin has taken the permission away since it was last checked.
@@ -239,6 +275,7 @@ public actor Downloads {
         manifest.entries[entry].failure = failure
         let others = manifest.entries[entry].parts.filter { !$0.isDone && $0.transferID != transferID }.map(\.transferID)
         sentTokens[transferID] = nil
+        for id in others { sentTokens[id] = nil }
         save()
         // The rest would only finish into a Download that's already failed.
         if !others.isEmpty { Task { await transport.cancel(others) } }
@@ -275,6 +312,8 @@ public actor Downloads {
     // MARK: Removing
 
     public func remove(bookFileID: Int) async {
+        // Its Download may still be being set up, before there's an entry to find.
+        starting.remove(bookFileID)
         await remove { $0.bookFileID == bookFileID }
     }
 
@@ -285,6 +324,7 @@ public actor Downloads {
 
     /// Every Download, for signing out: another account or Server numbers its Books differently.
     public func removeAll() async {
+        starting.removeAll()
         await remove { _ in true }
     }
 

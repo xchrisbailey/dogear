@@ -208,19 +208,11 @@ struct DownloadsTest: TearTest {
     func check(_ w: World<Void>) throws {
         let seen = w.app("downloads", DownloadsApp.self).inspect()
         let files = seen.downloads.map(\.file)
-        if Set(files).count != files.count {
-            throw TestFailure.knownBug("download-twice-during-info-fetch", issue: "#53")
-        }
         try assert(Set(files).count == files.count, "one-download-per-file", "Downloads list \(files)")
-        // Nothing transfers in the background that the reader can't see or remove.
+        // Nothing transfers in the background that the reader can't see or remove, and a transfer
+        // left over from an earlier attempt never fails the Download it now belongs to.
         for file in Set(seen.running) {
             let state = seen.downloads.first { $0.file == file }?.state
-            if state == nil {
-                throw TestFailure.knownBug("transfer-started-after-remove", issue: "#54")
-            }
-            if state == "failed" {
-                throw TestFailure.knownBug("previous-attempt-hits-retry", issue: "#55")
-            }
             try assert(state == "downloading", "no-orphan-transfer", "\(seen.running.filter { $0 == file }.count) transfer(s) running for Book file \(file), whose Download is \(state ?? "gone")")
         }
     }

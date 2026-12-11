@@ -202,4 +202,70 @@ struct DownloadsTests {
         #expect(failed.failure == .gone)
         #expect(failed.failure?.canRetry == false)
     }
+
+    @Test func aSecondTapDuringTheAudiobookInfoFetchAddsOneDownload() async throws {
+        let account = try await signedIn()
+        let (downloads, transport) = try await downloads(account)
+        await downloads.checkPermission()
+        let slaughterhouseFive = try await book(6, account)
+        let audiobook = try #require(slaughterhouseFive.files.first)
+        transport.hold()
+
+        // Both taps pass the "already downloading" check before either has an entry to find.
+        async let first: Void = downloads.download(audiobook, of: slaughterhouseFive)
+        async let second: Void = downloads.download(audiobook, of: slaughterhouseFive)
+        _ = try await (first, second)
+
+        #expect(await downloads.list.downloads.map(\.bookFileID) == [audiobook.id])
+        // One folder audiobook's worth of Track transfers, not two.
+        #expect(transport.started.count == 4)
+    }
+
+    @Test func removingADownloadWhileItsTransfersStartLeavesNoOrphanTransfers() async throws {
+        let account = try await signedIn()
+        let transport = PausedTransport()
+        let downloads = try Downloads(account: account, directory: Self.directory(), transport: transport)
+        await downloads.checkPermission()
+        let slaughterhouseFive = try await book(6, account)
+        let audiobook = try #require(slaughterhouseFive.files.first)
+
+        let starting = Task { try await downloads.download(audiobook, of: slaughterhouseFive) }
+        let first = try #require(await transport.starts.first { _ in true })
+        // The first Track is still starting when the reader removes the Download.
+        await downloads.removeAll()
+        try await starting.value
+
+        #expect(transport.started == [first.id])
+        #expect(transport.running.isEmpty)
+        #expect(await downloads.list.downloads.isEmpty)
+    }
+
+    @Test func aRetryDoesNotTakeTheLastAttemptsLateFailure() async throws {
+        let account = try await signedIn()
+        let (downloads, transport) = try await downloads(account)
+        await downloads.checkPermission()
+        let slaughterhouseFive = try await book(6, account)
+        let audiobook = try #require(slaughterhouseFive.files.first)
+        transport.hold()
+        try await downloads.download(audiobook, of: slaughterhouseFive)
+        let lastAttempt = transport.started.map(\.id)
+        #expect(lastAttempt.count == 4)
+
+        server.setKind(.unreachable)
+        await transport.release()
+        #expect(await downloads.list.download(bookFileID: audiobook.id)?.state == .failed)
+
+        server.setKind(.grimmory)
+        transport.hold()
+        try await downloads.retry(bookFileID: audiobook.id)
+        let retried = transport.started.map(\.id).filter { !lastAttempt.contains($0) }
+        #expect(retried.count == 4)
+        #expect(Set(await transport.runningTransferIDs()) == Set(retried))
+
+        // The last attempt's transfer reports back after the retry has begun.
+        await downloads.transferFailed(try #require(lastAttempt.dropFirst().first))
+
+        #expect(await downloads.list.download(bookFileID: audiobook.id)?.state == .downloading(progress: 0))
+        #expect(Set(await transport.runningTransferIDs()) == Set(retried))
+    }
 }
