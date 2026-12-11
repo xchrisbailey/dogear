@@ -25,6 +25,63 @@ final class InMemoryTokenStore: TokenStore {
     func clear() { stored.withLock { $0 = nil } }
 }
 
+/// Suspends each transfer inside `start` until the test cancels it, so a remove can land while
+/// a transfer is still starting. Once anything has been cancelled, later starts return at once,
+/// as a transfer the app has already cancelled would.
+final class PausedTransport: DownloadTransport {
+    struct State {
+        var started: [String] = []
+        var cancelled: [String] = []
+        var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+    }
+
+    let starts: AsyncStream<DownloadTransfer>
+    private let signal: AsyncStream<DownloadTransfer>.Continuation
+    private let state = Mutex(State())
+
+    init() {
+        (starts, signal) = AsyncStream<DownloadTransfer>.makeStream()
+    }
+
+    var started: [String] { state.withLock { $0.started } }
+
+    /// Started, and never cancelled since.
+    var running: [String] {
+        state.withLock { state in state.started.filter { !state.cancelled.contains($0) } }
+    }
+
+    func start(_ transfer: DownloadTransfer) async {
+        let blocked = state.withLock { state in
+            state.started.append(transfer.id)
+            return state.cancelled.isEmpty
+        }
+        signal.yield(transfer)
+        guard blocked else { return }
+        await withCheckedContinuation { continuation in
+            let resumeNow = state.withLock { state in
+                guard state.cancelled.isEmpty else { return true }
+                state.waiting[transfer.id] = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func cancel(_ transferIDs: [String]) async {
+        let waiting = state.withLock { state in
+            var waiting: [CheckedContinuation<Void, Never>] = []
+            for id in transferIDs {
+                state.cancelled.append(id)
+                if let continuation = state.waiting.removeValue(forKey: id) { waiting.append(continuation) }
+            }
+            return waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func runningTransferIDs() async -> [String] { running }
+}
+
 /// Stands in for the Keychain's saved password, like `InMemoryTokenStore`.
 final class InMemoryPasswordStore: PasswordStore {
     private let stored = Mutex<SavedLogin?>(nil)
