@@ -84,7 +84,7 @@ struct OutboxTests {
         )
         let push = server.holdRequest("PUT", "/api/v1/app/books/4/progress")
         let flushing = Task { try await reading.flushOutbox(to: shared) }
-        try await push.waitUntilArrived()
+        await push.waitUntilArrived()
 
         // The reader turns the page while the push is out, and the Server's stamp (2026) is later
         // still than this reading (2023).
@@ -110,7 +110,7 @@ struct OutboxTests {
         server.holdSharedPosition(bookID: 4, fixture: "app-progress-epub")
         let fetch = server.holdRequest("GET", "/api/v1/app/books/4/progress")
         let flushing = Task { try await reading.flushOutbox(to: shared) }
-        try await fetch.waitUntilArrived()
+        await fetch.waitUntilArrived()
 
         await reading.forget()
         fetch.release()

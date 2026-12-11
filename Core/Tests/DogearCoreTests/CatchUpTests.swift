@@ -84,7 +84,7 @@ struct CatchUpTests {
         try await reading.record(epub("OEBPS/ch03.xhtml", 0.9), bookFileID: 4, bookID: 4)
         let fetch = server.holdRequest("GET", "/api/v1/app/books/4/progress")
         let catchingUp = Task { try await reading.catchUp(.epub, bookID: 4, bookFileID: 4, from: shared) }
-        try await fetch.waitUntilArrived()
+        await fetch.waitUntilArrived()
 
         await reading.forget()
         fetch.release()
