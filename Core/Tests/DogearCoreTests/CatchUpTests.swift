@@ -13,6 +13,7 @@ struct CatchUpTests {
         .appending(path: "dogear-catch-up-\(UUID().uuidString)")
         .appending(path: "Positions.store")
     /// The web reader's spot in the `app-progress-epub` fixture.
+    static let webHref = "OEBPS/xhtml/15_7_The_Secret_to_Self-.xhtml"
     static let webCFI = "epubcfi(/6/30!/4[x9780735211308_EPUB-13],/2/34,/6/10/3:74)"
 
     func positions() throws -> Positions {
@@ -61,6 +62,36 @@ struct CatchUpTests {
         // The entry is Stale now, so it's never pushed over the web reader's reading.
         #expect(await reading.outboxCount() == 0)
         #expect(server.requests.filter { $0.method == "PUT" }.isEmpty)
+    }
+
+    @Test func thisDevicesOwnPushIsNotCaughtUpToOverNewerReading() async throws {
+        let shared = try await signedIn()
+        let reading = try positions()
+        // Pushed, and handed back stamped with the Server's later time (2026-11-19).
+        try await reading.record(epub(Self.webHref, 0.281341, cfi: Self.webCFI), bookFileID: 4, bookID: 4)
+        try await reading.flushOutbox(to: shared)
+        let next = try await reading.record(epub("OEBPS/ch04.xhtml", 0.3), bookFileID: 4, bookID: 4)
+        server.holdSharedPosition(bookID: 4, fixture: "app-progress-epub")
+
+        #expect(try await reading.catchUp(.epub, bookID: 4, bookFileID: 4, from: shared) == nil)
+        #expect(await reading.latest(bookFileID: 4) == next)
+    }
+
+    @Test func signingOutWhileACatchUpWaitsOnTheServerLeavesNothingBehind() async throws {
+        let shared = try await signedIn()
+        server.holdSharedPosition(bookID: 4, fixture: "app-progress-epub")
+        let reading = try positions()
+        try await reading.record(epub("OEBPS/ch03.xhtml", 0.9), bookFileID: 4, bookID: 4)
+        let fetch = server.holdRequest("GET", "/api/v1/app/books/4/progress")
+        let catchingUp = Task { try await reading.catchUp(.epub, bookID: 4, bookFileID: 4, from: shared) }
+        try await fetch.waitUntilArrived()
+
+        await reading.forget()
+        fetch.release()
+
+        #expect(try await catchingUp.value == nil)
+        #expect(await reading.latest(bookFileID: 4) == nil)
+        #expect(await reading.outboxCount() == 0)
     }
 
     @Test func readingHereSinceIsKept() async throws {

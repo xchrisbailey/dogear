@@ -24,8 +24,12 @@ struct OutboxTests {
         return SharedPositions(account: account)
     }
 
-    func epub(_ href: String, _ throughBook: Double) -> Position.Location {
-        .epub(EPUBLocation(href: href, throughChapter: 0.5, throughBook: throughBook, cfi: "epubcfi(/6/8!/4/2/1:0)"))
+    /// The web reader's spot in the `app-progress-epub` fixture.
+    static let readOnServer = "OEBPS/xhtml/15_7_The_Secret_to_Self-.xhtml"
+    static let readOnServerCFI = "epubcfi(/6/30!/4[x9780735211308_EPUB-13],/2/34,/6/10/3:74)"
+
+    func epub(_ href: String, _ throughBook: Double, cfi: String? = "epubcfi(/6/8!/4/2/1:0)") -> Position.Location {
+        .epub(EPUBLocation(href: href, throughChapter: 0.5, throughBook: throughBook, cfi: cfi))
     }
 
     var pushes: [FakeGrimmory.Request] {
@@ -69,6 +73,52 @@ struct OutboxTests {
         guard case let .epub(location) = adopted.location else { Issue.record("not an EPUB Position"); return }
         #expect(location.cfi == "epubcfi(/6/30!/4[x9780735211308_EPUB-13],/2/34,/6/10/3:74)")
         #expect(location.throughBook == 0.281341)
+    }
+
+    @Test func readingRecordedWhileAPushIsOutIsPushedRatherThanDroppedAsStale() async throws {
+        let shared = try await signedIn()
+        let reading = try positions()
+        // The reading this device pushes. The Server stamps it with its own time when it gets it.
+        try await reading.record(
+            epub(Self.readOnServer, 0.281341, cfi: Self.readOnServerCFI), bookFileID: 4, bookID: 4
+        )
+        let push = server.holdRequest("PUT", "/api/v1/app/books/4/progress")
+        let flushing = Task { try await reading.flushOutbox(to: shared) }
+        try await push.waitUntilArrived()
+
+        // The reader turns the page while the push is out, and the Server's stamp (2026) is later
+        // still than this reading (2023).
+        clock.advance(by: 60)
+        let next = try await reading.record(epub("OEBPS/ch04.xhtml", 0.3), bookFileID: 4, bookID: 4)
+        server.holdSharedPosition(bookID: 4, fixture: "app-progress-epub")
+        push.release()
+        try await flushing.value
+
+        // The Shared position is this device's own push, so the reading since is not Stale.
+        try await reading.flushOutbox(to: shared)
+
+        #expect(pushes.map(pushed).map(\.percent) == [28.1341, 30])
+        #expect(await reading.outboxCount() == 0)
+        #expect(await reading.latest(bookFileID: 4) == next)
+    }
+
+    @Test func signingOutWhileAFlushWaitsOnTheServerLeavesNothingBehind() async throws {
+        let shared = try await signedIn()
+        let reading = try positions()
+        try await reading.record(epub("OEBPS/ch03.xhtml", 0.9), bookFileID: 4, bookID: 4)
+        // Adopting this would put a Position back after forget() cleared the store.
+        server.holdSharedPosition(bookID: 4, fixture: "app-progress-epub")
+        let fetch = server.holdRequest("GET", "/api/v1/app/books/4/progress")
+        let flushing = Task { try await reading.flushOutbox(to: shared) }
+        try await fetch.waitUntilArrived()
+
+        await reading.forget()
+        fetch.release()
+        try await flushing.value
+
+        #expect(await reading.latest(bookFileID: 4) == nil)
+        #expect(await reading.outboxCount() == 0)
+        #expect(pushes.isEmpty)
     }
 
     @Test func newestReadingWinsEvenWhenBehindTheSharedPosition() async throws {

@@ -7,6 +7,14 @@ extension FakeGrimmory {
         state.withLock { $0.sharedPositions[bookID] = fixture }
     }
 
+    /// Holds the next request to `method` under `pathPrefix` until the returned request is
+    /// released, so the device can act again while it is out.
+    func holdRequest(_ method: String, _ pathPrefix: String) -> HeldRequest {
+        let held = HeldRequest()
+        state.withLock { $0.heldRequests.append((method, pathPrefix, held)) }
+        return held
+    }
+
     static func progress(_ request: Request, state: State) -> FakeServer.Reply? {
         let parts = request.path.split(separator: "/").map(String.init)
         guard parts.count == 6, parts.starts(with: ["api", "v1", "app", "books"]), parts[5] == "progress",

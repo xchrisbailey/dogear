@@ -55,6 +55,9 @@ final class FakeGrimmory: Sendable {
         var continueRows: [String: [(bookID: Int, lastReadTime: String)]] = [:]
         /// Replies that replace the Server's own for paths starting with a prefix.
         var overrides: [(method: String, pathPrefix: String, reply: FakeServer.Reply)] = []
+        /// Requests held until the test releases them, so a reply can arrive after the device's
+        /// next action.
+        var heldRequests: [(method: String, pathPrefix: String, request: HeldRequest)] = []
     }
 
     let state: Mutex<State>
@@ -97,7 +100,14 @@ final class FakeGrimmory: Sendable {
     }
 
     private func handle(_ request: URLRequest, body: Data?) -> FakeServer.Reply {
-        state.withLock { state in
+        let held = state.withLock { state -> HeldRequest? in
+            let index = state.heldRequests.firstIndex {
+                $0.method == (request.httpMethod ?? "GET") && (request.url?.path ?? "").hasPrefix($0.pathPrefix)
+            }
+            return index.map { state.heldRequests.remove(at: $0).request }
+        }
+        held?.arriveAndWait()
+        return state.withLock { state -> FakeServer.Reply in
             let recorded = Request(
                 method: request.httpMethod ?? "GET",
                 path: request.url?.path ?? "",

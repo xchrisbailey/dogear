@@ -127,8 +127,12 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
             // A fresh context each time, so nothing it cached hides a later save.
             let outbox = await PositionCache(modelContainer: self.store.container).outbox()
             let times = self.recordedAt.withLock { $0 }
+            // Stale means the Server already held newer reading done in the web reader: pushing
+            // over this device's own earlier reading only carries the Server's later stamp.
             let stale = self.server.pushes.compactMap { push -> Int? in
-                guard let n = push.n, let at = times[n], let held = push.heldBefore, held > at else { return nil }
+                guard let n = push.n, let at = times[n], let held = push.heldBefore,
+                      held.isWebRead, held.at > at
+                else { return nil }
                 return n
             }
             return Inspection(

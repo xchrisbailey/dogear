@@ -21,13 +21,20 @@ final class FakeProgressServer: Sendable {
         var page: Int?
         var percentage: Double
         var updatedAt: Date
+        /// Whether the web reader read this, rather than this device pushing it.
+        var isWebRead: Bool
+    }
+
+    /// A Position the Server held before a push, and where it was read.
+    struct HeldReading: Sendable {
+        var at: Date
+        var isWebRead: Bool
     }
 
     struct Push: Sendable {
         var bookID: Int
         var n: Int?
-        /// When the reading the Server held before this push happened.
-        var heldBefore: Date?
+        var heldBefore: HeldReading?
     }
 
     private struct State {
@@ -52,9 +59,13 @@ final class FakeProgressServer: Sendable {
         state.withLock { state in
             switch location {
             case let .epub(l):
-                state.epub[bookID] = Held(cfi: l.cfi, href: l.href, percentage: l.throughBook * 100, updatedAt: now)
+                state.epub[bookID] = Held(
+                    cfi: l.cfi, href: l.href, percentage: l.throughBook * 100, updatedAt: now, isWebRead: true
+                )
             case let .pdf(l):
-                state.pdf[bookID] = Held(page: l.page, percentage: l.throughBook * 100, updatedAt: now)
+                state.pdf[bookID] = Held(
+                    page: l.page, percentage: l.throughBook * 100, updatedAt: now, isWebRead: true
+                )
             case .audiobook:
                 break
             }
@@ -90,11 +101,18 @@ final class FakeProgressServer: Sendable {
         return state.withLock { state in
             let isPDF = bookFileID == Books.pdfFile
             let previous = isPDF ? state.pdf[bookID] : state.epub[bookID]
-            state.pushes.append(Push(bookID: bookID, n: Books.n(positionData: data), heldBefore: previous?.updatedAt))
+            state.pushes.append(Push(
+                bookID: bookID, n: Books.n(positionData: data),
+                heldBefore: previous.map { HeldReading(at: $0.updatedAt, isWebRead: $0.isWebRead) }
+            ))
             if isPDF {
-                state.pdf[bookID] = Held(page: data.flatMap { Int($0) }, percentage: percent, updatedAt: now)
+                state.pdf[bookID] = Held(
+                    page: data.flatMap { Int($0) }, percentage: percent, updatedAt: now, isWebRead: false
+                )
             } else {
-                state.epub[bookID] = Held(cfi: data, href: progress["positionHref"] as? String, percentage: percent, updatedAt: now)
+                state.epub[bookID] = Held(
+                    cfi: data, href: progress["positionHref"] as? String, percentage: percent, updatedAt: now, isWebRead: false
+                )
             }
             return 200
         }
