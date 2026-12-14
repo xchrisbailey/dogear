@@ -24,8 +24,13 @@ struct ReadingStatusTests {
     }
 
     @Test func aBookWithNoReadingStatusIsUntouched() {
+        let read = Book(
+            id: 1, title: "Book", authors: [], files: [epub], primaryFileID: nil,
+            ebookCover: nil, audiobookCover: nil, readStatus: .read
+        )
+
         #expect(book(files: [epub]).shelfState == .untouched)
-        #expect(Book(id: 1, title: "Book", authors: [], files: [epub], primaryFileID: nil, ebookCover: nil, audiobookCover: nil, readStatus: .read).shelfState == .finished)
+        #expect(read.shelfState == .finished)
     }
 
     /// A Book with nothing to read was listened to.
@@ -43,6 +48,7 @@ struct ReadingStatusTests {
     private func book(files: [BookFile]) -> Book {
         Book(id: 1, title: "Book", authors: [], files: files, primaryFileID: nil, ebookCover: nil, audiobookCover: nil)
     }
+
     // MARK: The Server's status
 
     let tokenStore = InMemoryTokenStore()
