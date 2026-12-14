@@ -4,9 +4,12 @@ import Foundation
 public actor Library {
     private let account: Account
     private let cache: LibraryCache
+    /// Stamps a mark made here, so the shelf shows it over the reading before it.
+    private let clock: any WallClock
 
-    public init(account: Account, store: LibraryStore) {
+    public init(account: Account, store: LibraryStore, clock: any WallClock = SystemClock()) {
         self.account = account
+        self.clock = clock
         cache = LibraryCache(modelContainer: store.container)
     }
 
@@ -29,6 +32,17 @@ public actor Library {
         try? await cache.replace(books: books, navigation: navigation)
         try await refreshContinueRows()
         return books
+    }
+
+    /// Sets the Book's Reading status on the Server, then in the cached Book, so the shelf, its
+    /// filter and the catalog card show it without a refresh. Positions and `lastReadTime` are left
+    /// alone, so a Book marked unread reopens where the reader left off. Returns the updated Book,
+    /// or nil when the cache doesn't have it.
+    @discardableResult
+    public func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) -> Book? {
+        let client = await client()
+        try await client.mark(status, of: bookID)
+        return await cache.mark(status, of: bookID, at: clock.now())
     }
 
     /// The most Books each continue row shows.
@@ -297,6 +311,15 @@ private struct LibraryClient {
               let (status, data) = try? await account.send(request), status == 200
         else { return nil }
         return data
+    }
+
+    /// Sets the Book's Reading status. The Server stamps it with its own time: the call carries none.
+    func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) {
+        guard var request = request("app/books/\(bookID)/status", query: [:]) else { throw .signedOut }
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["status": status.rawValue])
+        try await account.deliver(request)
     }
 
     private func get<T: Decodable & Sendable>(_ type: T.Type, _ path: String, query: [String: String] = [:]) async throws(RequestError) -> T {

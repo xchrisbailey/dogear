@@ -73,11 +73,12 @@ extension Book {
     /// How the shelf shows the Book, given the Positions recorded here. One newer than the Server's
     /// `lastReadTime` decides as the Server would once it arrives: Read at 99.5 % or more, Reading
     /// above 0.1 %, so a Book finished offline recedes at once, and one read on after being marked
-    /// finished gains its ribbon back. At 0.1 % or below, or when the Server has read more
-    /// recently, its Reading status stands.
+    /// finished gains its ribbon back. At 0.1 % or below, when the Server has read more recently,
+    /// or when the reader marked the Book after that reading, its Reading status stands.
     public func shelfState(including positions: [Position]) -> ShelfState {
         guard let local = newestPosition(including: positions),
               serverLastRead.map({ $0 <= local.recordedAt }) ?? true,
+              markedAt.map({ $0 < local.recordedAt }) ?? true,
               let predicted = ShelfState(throughBook: local.location.throughBook)
         else { return shelfState }
         return predicted
