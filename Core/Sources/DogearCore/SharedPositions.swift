@@ -92,12 +92,16 @@ public struct SharedPositions: Sendable {
             var href: String?
             var percentage: Double?
             var updatedAt: String?
+
+            var progress: ServerProgress? { serverProgress(percentage, updatedAt) }
         }
 
         struct PDF: Decodable {
             var page: Int?
             var percentage: Double?
             var updatedAt: String?
+
+            var progress: ServerProgress? { serverProgress(percentage, updatedAt) }
         }
 
         struct Audiobook: Decodable {
@@ -105,11 +109,21 @@ public struct SharedPositions: Sendable {
             var trackIndex: Int?
             var percentage: Double?
             var updatedAt: String?
+
+            var progress: ServerProgress? { serverProgress(percentage, updatedAt) }
         }
 
         var epubProgress: EPUB?
         var pdfProgress: PDF?
         var audiobookProgress: Audiobook?
+
+        /// How far in each of the Book's formats, and when, as the catalog card's lines show them.
+        /// Grimmory keeps the EPUB and PDF objects apart, so the newer of those two is the Book's
+        /// ebook progress.
+        func latestFormatProgress() -> (ebook: ServerProgress?, audiobook: ServerProgress?) {
+            ([epubProgress?.progress, pdfProgress?.progress].compactMap(\.self).max { $0.recordedAt < $1.recordedAt },
+             audiobookProgress?.progress)
+        }
 
         /// Compared by the format's own `updatedAt` rather than the Book's `lastReadTime`, which
         /// also moves when another of the Book's files is read.
@@ -151,4 +165,11 @@ public struct SharedPositions: Sendable {
             }
         }
     }
+}
+
+/// A per-format progress object's percentage and time, ready for the catalog card. nil until the
+/// Server has both.
+private func serverProgress(_ percentage: Double?, _ updatedAt: String?) -> ServerProgress? {
+    guard let percentage, let recordedAt = updatedAt.flatMap(SharedPositions.date) else { return nil }
+    return ServerProgress(throughBook: percentage / 100, recordedAt: recordedAt)
 }
