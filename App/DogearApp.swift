@@ -278,7 +278,10 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if let session = model.session {
+            // PROTOTYPE (#63): launch with -ReadingStatusPrototype YES.
+            if ProcessInfo.processInfo.arguments.contains("-ReadingStatusPrototype"), let library = model.library {
+                ReadingStatusPrototype(library: library)
+            } else if let session = model.session {
                 HomeView(session: session, library: model.library, serverStatus: model.serverStatus)
             } else if model.hasRestored {
                 SignInView(model: model)
