@@ -70,8 +70,9 @@ public struct QueuedMark: Codable, Sendable, Equatable {
     public var bookID: Int
     /// The Reading status the reader set.
     public var status: ReadingStatus
-    /// The Reading status the Server held when the mark was made, which it must still hold for the
-    /// mark to be sent: another client may have read or marked the Book since. nil when it had none.
+    /// The Reading status the Server will hold once this device's queued Positions arrive, which it
+    /// must still hold for the mark to be sent: another client may have read or marked the Book
+    /// since. nil when it will have none.
     public var seen: ReadingStatus?
     /// When the reader made the mark, by the device clock. Reading recorded after it is later still.
     public var madeAt: Date
@@ -129,8 +130,8 @@ extension Book {
         return predicted == .finished ? .read : .reading
     }
 
-    /// Whether a mark not sent yet is the later word on the Book. A Position recorded at the same
-    /// moment as the mark came before it, as the reader read, then marked the Book.
+    /// Whether a mark not sent yet is the later word on the Book. A mark made at the same moment as
+    /// a Position counts as later, the reader having read and then marked the Book.
     private func queuedMarkDecides(_ mark: QueuedMark, than local: Position?) -> Bool {
         local.map({ $0.recordedAt <= mark.madeAt }) ?? true
             && serverLastRead.map({ $0 <= mark.madeAt }) ?? true

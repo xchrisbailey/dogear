@@ -36,13 +36,6 @@ struct QueuedMarksTests {
         SharedPositions(account: Account(urlSession: server.session, tokenStore: tokenStore, clock: clock))
     }
 
-    /// A Book the fixtures list as `READING`, with the Server's Nov 2026 reading.
-    func atomicHabits(readStatus: String = "READING") -> FakeGrimmory.ShelvedBook {
-        var book = FakeGrimmory.atomicHabits
-        book.replacing = ["\"readStatus\": \"READING\"": "\"readStatus\": \(readStatus)"]
-        return book
-    }
-
     func epub(_ throughBook: Double) -> Position.Location {
         .epub(EPUBLocation(
             href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: throughBook, cfi: "epubcfi(/6/8!/4/2/1:0)"
