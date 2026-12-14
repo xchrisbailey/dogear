@@ -134,10 +134,10 @@ extension Book {
     /// to, in a spot it can keep. Landing on opening is where they already were, and an EPUB
     /// Position without a CFI stays on the device, so neither is reading the Server acts on.
     func newestSharedPosition(including positions: [Position]) -> Position? {
-        let ids = Set(files.map(\.id))
-        return positions
-            .filter { ids.contains($0.bookFileID) && $0.isShared && $0.location.canBeShared }
-            .max { $0.recordedAt < $1.recordedAt }
+        newestPosition(
+            in: Set(files.map(\.id)),
+            including: positions.filter { $0.isShared && $0.location.canBeShared }
+        )
     }
 
     /// Whether a mark not sent yet is the later word on the Book. A mark made at the same moment as
