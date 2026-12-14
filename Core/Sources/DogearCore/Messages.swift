@@ -86,6 +86,33 @@ extension BookFile.Format {
     }
 }
 
+extension ReadingStatus {
+    /// The name the catalog card shows for the status. Unread and Unset are "Not started", as a
+    /// Book with no status is: the reader hasn't begun it.
+    public var name: String {
+        switch self {
+        case .unread, .unset: "Not started"
+        case .reading: "Reading"
+        case .reReading: "Re-reading"
+        case .read: "Finished"
+        case .partiallyRead: "Partially read"
+        case .paused: "Paused"
+        case .wontRead: "Won't read"
+        case .abandoned: "Abandoned"
+        }
+    }
+}
+
+extension FormatProgress.Kind {
+    /// What the catalog card calls the line.
+    public var name: String {
+        switch self {
+        case .read: "Read"
+        case .listened: "Listened"
+        }
+    }
+}
+
 extension BookKind {
     public var name: String {
         switch self {

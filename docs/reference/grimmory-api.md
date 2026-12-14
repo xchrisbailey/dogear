@@ -76,7 +76,7 @@ Source: Grimmory v3.5.0 (`git clone --branch v3.5.0 https://github.com/grimmory-
 - `READING` is set when a save's percent > 0.1, `READ` at ≥ 99.5 (`ReadingProgressService.calculateReadStatus`), so a 0 % Position doesn't appear.
 
 ### `GET /api/v1/app/books/{bookId}`
-- `AppBookDetail`: summary fields + metadata, `fileTypes[]`, `files[AppBookFile]`, and the same per-format progress objects as the progress read (`book-detail-*.json`).
+- `AppBookDetail`: summary fields + metadata, `fileTypes[]`, `files[AppBookFile]`, and the same per-format progress objects as the progress read (`book-detail-*.json`). Dogear keeps the newer of `epubProgress` and `pdfProgress` as the Book's ebook progress, which the catalog card's Read line shares with the audiobook's Listened one.
 - `AppBookFile {id, bookId, fileName, book, folderBased, bookType, archiveType, fileSizeKb, extension, addedOn, primary}`. `book:false` = supplementary file, ignore. `extension` is absent for folder audiobooks.
 - Unsupported formats: `bookType == CBX`, or an `AUDIOBOOK` that is Opus (`extension == "opus"`; for folder books check track `fileName`s in the audiobook info). `MOBI`, `AZW3` (which also covers `.azw`) and `FB2` are converted to EPUB on the device (ADR 0005).
 - 404 `BOOK_NOT_FOUND`; 403 `FORBIDDEN` when outside the account's libraries.

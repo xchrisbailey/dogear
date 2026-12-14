@@ -51,6 +51,9 @@ extension Book {
     /// How the shelf shows the Book, as the Server last saw it.
     public var shelfState: ShelfState { readStatus?.shelfState ?? .untouched }
 
+    /// Grimmory's exact Reading status, as the catalog card shows it; a Book with none is "Not started".
+    public var readingStatusName: String { (readStatus ?? .unread).name }
+
     /// How the shelf shows the Book, given the Positions recorded here. One newer than the Server's
     /// `lastReadTime` decides as the Server would once it arrives: Read at 99.5 % or more, Reading
     /// above 0.1 %, so a Book finished offline recedes at once, and one read on after being marked

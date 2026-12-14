@@ -159,6 +159,10 @@ private struct LibraryClient {
         var lastReadTime: String?
         /// Absent when the reader has no progress row for the Book, or its status was reset.
         var readStatus: String?
+        /// The same per-format progress objects the progress read carries, for the card's lines.
+        var epubProgress: SharedPositions.Progress.EPUB?
+        var pdfProgress: SharedPositions.Progress.PDF?
+        var audiobookProgress: SharedPositions.Progress.Audiobook?
     }
 
     private struct AudiobookInfo: Decodable {
@@ -234,6 +238,10 @@ private struct LibraryClient {
                 sizeKB: file.fileSizeKb
             ))
         }
+        let progress = SharedPositions.Progress(
+            epubProgress: detail.epubProgress, pdfProgress: detail.pdfProgress,
+            audiobookProgress: detail.audiobookProgress
+        ).latestFormatProgress()
         return Book(
             id: detail.id,
             title: detail.title ?? "Untitled",
@@ -246,7 +254,9 @@ private struct LibraryClient {
             serverThroughBook: detail.readProgress.map { $0 / 100 },
             serverLastRead: detail.lastReadTime.flatMap(SharedPositions.date),
             // A value a newer Grimmory added costs the status, not the whole Book.
-            readStatus: detail.readStatus.flatMap(ReadingStatus.init(rawValue:))
+            readStatus: detail.readStatus.flatMap(ReadingStatus.init(rawValue:)),
+            serverEbookProgress: progress.ebook,
+            serverAudiobookProgress: progress.audiobook
         )
     }
 

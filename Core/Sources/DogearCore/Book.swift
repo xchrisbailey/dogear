@@ -18,11 +18,16 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var serverLastRead: Date?
     /// The Server's Reading status; nil when it has none, or one this Dogear doesn't know.
     public var readStatus: ReadingStatus?
+    /// The Server's newest progress in the Book's ebooks, EPUB or PDF; nil if it has none.
+    public var serverEbookProgress: ServerProgress?
+    /// The Server's progress in the audiobook; nil if it has none.
+    public var serverAudiobookProgress: ServerProgress?
 
     public init(
         id: Int, title: String, authors: [String], files: [BookFile], primaryFileID: Int?,
         ebookCover: Cover?, audiobookCover: Cover?, libraryID: Int? = nil, shelfIDs: [Int] = [],
-        serverThroughBook: Double? = nil, serverLastRead: Date? = nil, readStatus: ReadingStatus? = nil
+        serverThroughBook: Double? = nil, serverLastRead: Date? = nil, readStatus: ReadingStatus? = nil,
+        serverEbookProgress: ServerProgress? = nil, serverAudiobookProgress: ServerProgress? = nil
     ) {
         self.id = id
         self.title = title
@@ -36,6 +41,8 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         self.serverThroughBook = serverThroughBook
         self.serverLastRead = serverLastRead
         self.readStatus = readStatus
+        self.serverEbookProgress = serverEbookProgress
+        self.serverAudiobookProgress = serverAudiobookProgress
     }
 
     /// How far through the Book the reader is: the newest of `positions` recorded in its Book
@@ -89,6 +96,21 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var cover: Cover? {
         let primary = files.first { $0.id == primaryFileID } ?? files.first
         return primary?.format == .audiobook ? audiobookCover ?? ebookCover : ebookCover ?? audiobookCover
+    }
+}
+
+/// The Server's progress in one of a Book's formats, from the per-format objects in its detail:
+/// how far in, and when the reader was last in that format.
+public struct ServerProgress: Codable, Sendable, Equatable {
+    /// 0…1 through the format's Book files.
+    public var throughBook: Double
+    /// The format's own `updatedAt`, not the Book's `lastReadTime`, which also moves when another
+    /// of the Book's files is read.
+    public var recordedAt: Date
+
+    public init(throughBook: Double, recordedAt: Date) {
+        self.throughBook = throughBook
+        self.recordedAt = recordedAt
     }
 }
 

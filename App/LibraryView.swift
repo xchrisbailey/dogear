@@ -202,7 +202,7 @@ struct LibraryView: View {
             if let pulled {
                 CatalogCard(
                     book: pulled, library: library,
-                    throughBook: pulled.throughBook(including: model.recordedPositions),
+                    progress: pulled.formatProgress(including: model.recordedPositions),
                     openable: pulled.openableFiles(),
                     downloadProblem: $downloadProblem,
                     open: { file in
