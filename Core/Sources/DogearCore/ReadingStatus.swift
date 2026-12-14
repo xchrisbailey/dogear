@@ -29,11 +29,40 @@ public enum ShelfState: Sendable, Hashable, CaseIterable {
     case untouched
     case inProgress
     case finished
+
+    /// Grimmory works out a Reading status from a Progress save, by its percent: Read at 99.5 % or
+    /// more, Reading above 0.1 %. Below that a save changes nothing. nil when it says nothing.
+    init?(throughBook: Double) {
+        if throughBook >= Self.finishedThroughBook {
+            self = .finished
+        } else if throughBook > Self.startedThroughBook {
+            self = .inProgress
+        } else {
+            return nil
+        }
+    }
+
+    /// The Server's thresholds for a Progress save.
+    static let startedThroughBook = 0.001
+    static let finishedThroughBook = 0.995
 }
 
 extension Book {
-    /// How the shelf shows the Book.
+    /// How the shelf shows the Book, as the Server last saw it.
     public var shelfState: ShelfState { readStatus?.shelfState ?? .untouched }
+
+    /// How the shelf shows the Book, given the Positions recorded here. One newer than the Server's
+    /// `lastReadTime` decides as the Server would once it arrives: Read at 99.5 % or more, Reading
+    /// above 0.1 %, so a Book finished offline recedes at once, and one read on after being marked
+    /// finished gains its ribbon back. At 0.1 % or below, or when the Server has read more
+    /// recently, its Reading status stands.
+    public func shelfState(including positions: [Position]) -> ShelfState {
+        guard let local = newestPosition(including: positions),
+              serverLastRead.map({ $0 <= local.recordedAt }) ?? true,
+              let predicted = ShelfState(throughBook: local.location.throughBook)
+        else { return shelfState }
+        return predicted
+    }
 
     /// How a finished Book is said: "Listened" only when it has nothing to read.
     public var finishedWord: String {
