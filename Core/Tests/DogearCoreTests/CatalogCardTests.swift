@@ -8,6 +8,9 @@ struct CatalogCardTests {
     let storeURL = FileManager.default.temporaryDirectory
         .appending(path: "dogear-catalog-card-\(UUID().uuidString)")
         .appending(path: "Library.store")
+    let positionsURL = FileManager.default.temporaryDirectory
+        .appending(path: "dogear-catalog-card-positions-\(UUID().uuidString)")
+        .appending(path: "Positions.store")
 
     /// The ticket's list of names: all eight, with "Not started" for Unread, Unset or no status.
     @Test(arguments: [
@@ -212,7 +215,8 @@ struct CatalogCardTests {
     private func library(on server: FakeGrimmory) throws -> Library {
         Library(
             account: Account(urlSession: server.session, tokenStore: tokenStore),
-            store: try LibraryStore(url: storeURL)
+            store: try LibraryStore(url: storeURL),
+            positions: Positions(store: try PositionStore(url: positionsURL))
         )
     }
 
@@ -220,10 +224,7 @@ struct CatalogCardTests {
 
     /// Positions over the store on disk, stamped with `clock`.
     private func positions(at clock: TestClock) throws -> Positions {
-        Positions(
-            store: try PositionStore(url: storeURL.deletingLastPathComponent().appending(path: "Positions.store")),
-            clock: clock
-        )
+        Positions(store: try PositionStore(url: positionsURL), clock: clock)
     }
 
     /// A time from a fixture or the fake Server's ISO 8601.

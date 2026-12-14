@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reads and writes Shared positions through the Server's app progress endpoint, so Grimmory's
-/// web reader and Dogear pick up where the other left off.
+/// Reads and writes the Server's side of reading through its app endpoints: the Shared position
+/// Grimmory's web reader and Dogear both pick up from, and the Book's Reading status.
 public struct SharedPositions: Sendable {
     private let account: Account
 
@@ -41,6 +41,17 @@ public struct SharedPositions: Sendable {
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONEncoder().encode(body)
+        try await account.deliver(request)
+    }
+
+    /// Sets the Book's Reading status. The call carries no client time, so the Server stamps it with
+    /// its own; marks can't be ordered newest-wins the way Positions are (ADR 0002).
+    public func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) {
+        guard let server = await account.session?.server else { throw .signedOut }
+        var request = URLRequest(url: server.appending(path: "api/v1/app/books/\(bookID)/status"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["status": status.rawValue])
         try await account.deliver(request)
     }
 
@@ -116,6 +127,12 @@ public struct SharedPositions: Sendable {
         var epubProgress: EPUB?
         var pdfProgress: PDF?
         var audiobookProgress: Audiobook?
+        /// The Server's Reading status; absent when it holds none. A value a newer Grimmory adds
+        /// reads as none, so it can't fail the decode.
+        var readStatus: String?
+
+        /// The Reading status a queued mark is compared against at the flush.
+        var status: ReadingStatus? { readStatus.flatMap(ReadingStatus.init(rawValue:)) }
 
         /// How far in each of the Book's formats, and when, as the catalog card's lines show them.
         /// Grimmory keeps the EPUB and PDF objects apart, so the newer of those two is the Book's

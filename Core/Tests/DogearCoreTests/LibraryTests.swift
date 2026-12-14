@@ -7,6 +7,10 @@ struct LibraryTests {
     let storeURL = FileManager.default.temporaryDirectory
         .appending(path: "dogear-library-\(UUID().uuidString)")
         .appending(path: "Library.store")
+    /// The reader's Positions, in the same place as the Library: a mark made offline waits here.
+    let positionsURL = FileManager.default.temporaryDirectory
+        .appending(path: "dogear-library-positions-\(UUID().uuidString)")
+        .appending(path: "Positions.store")
 
     /// Signs in to `server`, then opens the Library as the app would after launch.
     func signedInLibrary(on server: FakeGrimmory) async throws -> Library {
@@ -19,7 +23,8 @@ struct LibraryTests {
     func library(on server: FakeGrimmory) throws -> Library {
         Library(
             account: Account(urlSession: server.session, tokenStore: tokenStore),
-            store: try LibraryStore(url: storeURL)
+            store: try LibraryStore(url: storeURL),
+            positions: Positions(store: try PositionStore(url: positionsURL))
         )
     }
 

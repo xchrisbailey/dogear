@@ -94,24 +94,24 @@ extension Book {
     /// arrives: Read at 99.5 % or more, Reading above 0.1 %, so a Book finished offline recedes at
     /// once, and one read on after being marked finished gains its ribbon back. At 0.1 % or below,
     /// when the Server has read more recently, or when the reader marked the Book after that
-    /// reading, its Reading status stands. A queued mark is another such action, the later of it
-    /// and the newest Position deciding, and the Server's later reading outranking both.
+    /// reading, its Reading status stands. A queued mark is another such action: the later of it
+    /// and the newest Position decides, and the Server's later reading outranks both.
     public func shelfState(including positions: [Position], mark: QueuedMark? = nil) -> ShelfState {
-        switch latestReading(including: positions, mark: mark) {
-        case .server: shelfState
-        // At 0.1 % or below a save changes nothing, so the Reading status stands.
-        case let .position(position): ShelfState(throughBook: position.location.throughBook) ?? shelfState
-        case let .mark(mark): mark.status.shelfState
-        }
+        let local = newestPosition(including: positions)
+        if let mark, queuedMarkDecides(mark, than: local) { return mark.status.shelfState }
+        guard let local,
+              serverLastRead.map({ $0 <= local.recordedAt }) ?? true,
+              markedAt.map({ $0 < local.recordedAt }) ?? true,
+              let predicted = ShelfState(throughBook: local.location.throughBook)
+        else { return shelfState }
+        return predicted
     }
 
     /// Grimmory's exact Reading status, as the catalog card shows it, which follows a queued mark
     /// the shelf follows; a Book with none is "Not started".
     public func readingStatusName(showing mark: QueuedMark? = nil, including positions: [Position] = []) -> String {
-        guard case let .mark(mark) = latestReading(including: positions, mark: mark) else {
-            return (readStatus ?? .unread).name
-        }
-        return mark.status.name
+        if let mark, queuedMarkDecides(mark, than: newestPosition(including: positions)) { return mark.status.name }
+        return (readStatus ?? .unread).name
     }
 
     /// The Reading status the Server will hold once this device's unsent Positions arrive, which is
@@ -129,6 +129,14 @@ extension Book {
         return predicted == .finished ? .read : .reading
     }
 
+    /// Whether a mark not sent yet is the later word on the Book. A Position recorded at the same
+    /// moment as the mark came before it, as the reader read, then marked the Book.
+    private func queuedMarkDecides(_ mark: QueuedMark, than local: Position?) -> Bool {
+        local.map({ $0.recordedAt <= mark.madeAt }) ?? true
+            && serverLastRead.map({ $0 <= mark.madeAt }) ?? true
+            && markedAt.map({ $0 <= mark.madeAt }) ?? true
+    }
+
     /// The mark the catalog card and the shelf's VoiceOver action offer for the Book, as the shelf
     /// shows it: an untouched Book is marked finished (or listened, with nothing to read), and one
     /// finished or in progress is marked unread, the same button undoing it.
@@ -144,29 +152,4 @@ extension Book {
     private var isListened: Bool {
         !files.isEmpty && !files.contains { $0.format != .audiobook }
     }
-
-    /// The latest word on the Book's Reading status: a mark or a Position here, or else the Server's
-    /// own. A Position made at the same moment as a mark is later, since the Server takes it in after.
-    private func latestReading(including positions: [Position], mark: QueuedMark?) -> LatestReading {
-        var latest: (at: Date, reading: LatestReading)?
-        func consider(_ at: Date, _ reading: LatestReading) {
-            if latest.map({ $0.at < at }) ?? true { latest = (at, reading) }
-        }
-        if let local = newestPosition(including: positions) { consider(local.recordedAt, .position(local)) }
-        if let mark { consider(mark.madeAt, .mark(mark)) }
-        // An accepted mark's status is in `readStatus`, so that reading is the Server's, as is one it saved.
-        if let markedAt { consider(markedAt, .server) }
-        if let serverLastRead { consider(serverLastRead, .server) }
-        return latest?.reading ?? .server
-    }
-}
-
-/// The latest word on a Book's Reading status.
-private enum LatestReading {
-    /// The Server's `readStatus`, from its own reading or a mark it accepted.
-    case server
-    /// A Position recorded on this device.
-    case position(Position)
-    /// A mark made on this device that the Server hasn't accepted yet.
-    case mark(QueuedMark)
 }

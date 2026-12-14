@@ -21,7 +21,10 @@ struct ServerChangesTests {
     }
 
     func library(_ account: Account) throws -> Library {
-        Library(account: account, store: try LibraryStore(url: directory.appending(path: "Library.store")))
+        Library(
+            account: account, store: try LibraryStore(url: directory.appending(path: "Library.store")),
+            positions: try positions(), clock: clock
+        )
     }
 
     func epub(_ throughBook: Double) -> Position.Location {

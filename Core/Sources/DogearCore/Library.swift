@@ -4,11 +4,15 @@ import Foundation
 public actor Library {
     private let account: Account
     private let cache: LibraryCache
+    /// The reader's Positions here, which a mark made offline is queued in and which decide what
+    /// the Server's Reading status will be once the Outbox arrives.
+    private let positions: Positions
     /// Stamps a mark made here, so the shelf shows it over the reading before it.
     private let clock: any WallClock
 
-    public init(account: Account, store: LibraryStore, clock: any WallClock = SystemClock()) {
+    public init(account: Account, store: LibraryStore, positions: Positions, clock: any WallClock = SystemClock()) {
         self.account = account
+        self.positions = positions
         self.clock = clock
         cache = LibraryCache(modelContainer: store.container)
     }
@@ -38,11 +42,41 @@ public actor Library {
     /// filter and the catalog card show it without a refresh. Positions and `lastReadTime` are left
     /// alone, so a Book marked unread reopens where the reader left off. Returns the updated Book,
     /// or nil when the cache doesn't have it.
+    ///
+    /// An unreachable Server holds the mark on the device instead, where the shelf shows it at once,
+    /// for `flushMarks(to:)` to send once it's reachable again.
     @discardableResult
     public func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) -> Book? {
-        let client = await client()
-        try await client.mark(status, of: bookID)
+        do throws(RequestError) {
+            try await SharedPositions(account: account).mark(status, of: bookID)
+        } catch .unreachable {
+            guard let book = await cache.book(bookID) else { throw .unreachable }
+            await positions.queue(QueuedMark(
+                bookID: bookID, status: status,
+                // What the Server will hold once the Outbox arrives, which the mark replaces.
+                seen: book.predictedStatus(including: await positions.all()),
+                madeAt: clock.now()
+            ))
+            return book
+        }
+        // The mark now stands on the Server, so one queued before it is no longer the later word.
+        await positions.dropQueuedMark(bookID: bookID)
         return await cache.mark(status, of: bookID, at: clock.now())
+    }
+
+    /// Sends the marks queued while the Server was unreachable, then writes each one the Server
+    /// accepted into its cached Book, so the shelf, its filter and the catalog card show it. A mark
+    /// the Server has moved on from is dropped, as is one for a Book it can't reach.
+    ///
+    /// Call it after `Positions.flushOutbox`: the Positions it sends decide the Reading status the
+    /// marks are compared against.
+    @discardableResult
+    public func flushMarks(to shared: SharedPositions) async throws(RequestError) -> [QueuedMark] {
+        let accepted = try await positions.flushMarks(to: shared)
+        for mark in accepted {
+            _ = await cache.mark(mark.status, of: mark.bookID, at: mark.madeAt)
+        }
+        return accepted
     }
 
     /// The most Books each continue row shows.
@@ -311,15 +345,6 @@ private struct LibraryClient {
               let (status, data) = try? await account.send(request), status == 200
         else { return nil }
         return data
-    }
-
-    /// Sets the Book's Reading status. The Server stamps it with its own time: the call carries none.
-    func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) {
-        guard var request = request("app/books/\(bookID)/status", query: [:]) else { throw .signedOut }
-        request.httpMethod = "PUT"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["status": status.rawValue])
-        try await account.deliver(request)
     }
 
     private func get<T: Decodable & Sendable>(_ type: T.Type, _ path: String, query: [String: String] = [:]) async throws(RequestError) -> T {

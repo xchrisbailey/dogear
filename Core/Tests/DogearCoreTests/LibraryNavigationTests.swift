@@ -7,6 +7,9 @@ struct LibraryNavigationTests {
     let storeURL = FileManager.default.temporaryDirectory
         .appending(path: "dogear-navigation-\(UUID().uuidString)")
         .appending(path: "Library.store")
+    let positionsURL = FileManager.default.temporaryDirectory
+        .appending(path: "dogear-navigation-positions-\(UUID().uuidString)")
+        .appending(path: "Positions.store")
 
     func signedInLibrary(on server: FakeGrimmory) async throws -> Library {
         let account = Account(urlSession: server.session, tokenStore: tokenStore)
@@ -17,7 +20,8 @@ struct LibraryNavigationTests {
     func library(on server: FakeGrimmory) throws -> Library {
         Library(
             account: Account(urlSession: server.session, tokenStore: tokenStore),
-            store: try LibraryStore(url: storeURL)
+            store: try LibraryStore(url: storeURL),
+            positions: Positions(store: try PositionStore(url: positionsURL))
         )
     }
 
