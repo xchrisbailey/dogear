@@ -138,6 +138,8 @@ enum AppearancePreferences {
     static let themeKey = "app.theme"
     /// Read through `@AppStorage` in the Library and Settings, so switching takes effect at once.
     static let libraryKey = "app.library"
+    /// Read through `@AppStorage` in the Library, so the Reading status filter comes back on launch.
+    static let libraryFilterKey = "app.libraryFilter"
 }
 
 extension View {
