@@ -22,12 +22,16 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var serverEbookProgress: ServerProgress?
     /// The Server's progress in the audiobook; nil if it has none.
     public var serverAudiobookProgress: ServerProgress?
+    /// When Dogear last set the Reading status here, which is later than any reading of the Book
+    /// before it. A refresh starts the Book over, so the Server's status stands again then.
+    public var markedAt: Date?
 
     public init(
         id: Int, title: String, authors: [String], files: [BookFile], primaryFileID: Int?,
         ebookCover: Cover?, audiobookCover: Cover?, libraryID: Int? = nil, shelfIDs: [Int] = [],
         serverThroughBook: Double? = nil, serverLastRead: Date? = nil, readStatus: ReadingStatus? = nil,
-        serverEbookProgress: ServerProgress? = nil, serverAudiobookProgress: ServerProgress? = nil
+        serverEbookProgress: ServerProgress? = nil, serverAudiobookProgress: ServerProgress? = nil,
+        markedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -43,6 +47,7 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         self.readStatus = readStatus
         self.serverEbookProgress = serverEbookProgress
         self.serverAudiobookProgress = serverAudiobookProgress
+        self.markedAt = markedAt
     }
 
     /// How far through the Book the reader is: the newest of `positions` recorded in its Book

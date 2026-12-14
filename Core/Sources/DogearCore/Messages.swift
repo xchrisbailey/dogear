@@ -50,6 +50,19 @@ extension ServerStatus {
     }
 }
 
+extension RequestError {
+    /// Why marking a Book didn't take. Only an unreachable Server needs its own words: the Book
+    /// keeps the status it had, rather than the library showing its saved copy.
+    public var markDescription: String {
+        switch self {
+        case .unreachable:
+            "Can't reach your Server, so the Book keeps the status it had. Try again when you're back online."
+        default:
+            errorDescription ?? ""
+        }
+    }
+}
+
 extension RequestError: LocalizedError {
     public var errorDescription: String? {
         switch self {
@@ -99,6 +112,17 @@ extension ReadingStatus {
         case .paused: "Paused"
         case .wontRead: "Won't read"
         case .abandoned: "Abandoned"
+        }
+    }
+}
+
+extension ReadingMark {
+    /// The catalog card's button and the shelf's VoiceOver action.
+    public var name: String {
+        switch self {
+        case .finished: "Mark as Finished"
+        case .listened: "Mark as Listened"
+        case .unread: "Mark as Unread"
         }
     }
 }

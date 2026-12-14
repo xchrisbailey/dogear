@@ -26,6 +26,7 @@ struct LibraryView: View {
     /// The Reading status filter, kept for the whole app.
     @AppStorage(AppearancePreferences.libraryFilterKey) private var storedFilter: String?
     @State private var downloadProblem: String?
+    @State private var markProblem: String?
     @State private var coverColors = CoverColors()
     /// The scroll view's width, which decides how many spines and cases a shelf holds.
     @State private var width: CGFloat = 0
@@ -120,7 +121,7 @@ struct LibraryView: View {
                             download: shelving.download(of: listFiles(of: book)),
                             library: library
                         )
-                        .shelved(open: openAction(book, showing: kind)) { pull(book) }
+                        .shelved(open: openAction(book, showing: kind), mark: marking(book, shelving)) { pull(book) }
                         .padding(.horizontal, Self.inset)
                         .padding(.bottom, 10)
                     }
@@ -139,7 +140,7 @@ struct LibraryView: View {
                                     library: library
                                 )
                                 .padding(.bottom, 8)
-                                .shelved(open: openAction(book, showing: .ebooks)) { pull(book) }
+                                .shelved(open: openAction(book, showing: .ebooks), mark: marking(book, shelving)) { pull(book) }
                                 .shelfRow()
                             }
                         } else {
@@ -171,7 +172,7 @@ struct LibraryView: View {
                                     library: library
                                 )
                                 .padding(.bottom, 8)
-                                .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
+                                .shelved(open: openAction(book, showing: .audiobooks), mark: marking(book, shelving)) { pull(book) }
                                 .shelfRow()
                             }
                         } else {
@@ -204,14 +205,21 @@ struct LibraryView: View {
         } message: {
             Text(downloadProblem ?? "")
         }
+        .alert("Couldn't mark", isPresented: Binding { markProblem != nil } set: { if !$0 { markProblem = nil } }) {
+            Button("OK") {}
+        } message: {
+            Text(markProblem ?? "")
+        }
         // Over the shelves and not in a sheet, so a reader can open straight from the card.
         .overlay {
             if let pulled {
                 CatalogCard(
                     book: pulled, library: library,
                     progress: pulled.formatProgress(including: model.recordedPositions),
+                    shelfState: shelving.shelfState(of: pulled),
                     openable: pulled.openableFiles(),
                     downloadProblem: $downloadProblem,
+                    mark: { action in Task { await mark(action, of: pulled) } },
                     open: { file in
                         self.pulled = nil
                         Task { await open(file, of: pulled) }
@@ -436,7 +444,7 @@ struct LibraryView: View {
             library: library
         )
         // Reaching into the gap beside it, so a tap between two spines still lands on one.
-        .shelved(open: openAction(book, showing: .ebooks), reach: Self.spineGap / 2) { pull(book) }
+        .shelved(open: openAction(book, showing: .ebooks), reach: Self.spineGap / 2, mark: marking(book, shelving)) { pull(book) }
     }
 
     private func cassette(_ book: Book, _ shelving: ShelvingLookup) -> some View {
@@ -445,7 +453,7 @@ struct LibraryView: View {
             shelfState: shelving.shelfState(of: book),
             download: shelving.download(of: book.files.filter { $0.format == .audiobook })
         )
-        .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
+        .shelved(open: openAction(book, showing: .audiobooks), mark: marking(book, shelving)) { pull(book) }
     }
 
     /// A spine wide enough that its longest word fits across it at the standard type size, up
@@ -489,6 +497,24 @@ struct LibraryView: View {
     private struct CaseRow {
         let id: CaseRowID
         let books: [Book]
+    }
+
+    /// Marks the Book finished or unread on the Server. Core writes the new status into the cached
+    /// Book, so the shelf, the filter and the card show it without a refresh.
+    private func mark(_ action: ReadingMark, of book: Book) async {
+        do {
+            let marked = try await library.mark(action.status, of: book.id)
+            await showCached()
+            if let marked, pulled?.id == marked.id { pulled = marked }
+        } catch {
+            markProblem = error.markDescription
+        }
+    }
+
+    /// The mark the shelf offers the Book, as the catalog card's button does.
+    private func marking(_ book: Book, _ shelving: ShelvingLookup) -> (name: String, perform: () -> Void) {
+        let action = book.mark(showing: shelving.shelfState(of: book))
+        return (action.name, { Task { await mark(action, of: book) } })
     }
 
     /// Takes the Book off the shelf to show its catalog card.
@@ -903,15 +929,20 @@ private struct DownloadStateIndicator: View {
 
 private extension View {
     /// A Book on a shelf or in the rack: a tap opens it, a long press pulls it out to show its
-    /// catalog card. Without `open`, a tap pulls it out too. `reach` widens where a tap lands.
-    func shelved(open: (() -> Void)?, reach: CGFloat = 0, pull: @escaping () -> Void) -> some View {
-        modifier(Shelved(open: open, reach: reach, pull: pull))
+    /// catalog card. Without `open`, a tap pulls it out too. `reach` widens where a tap lands,
+    /// and `mark` is the card's mark offered as a VoiceOver action.
+    func shelved(
+        open: (() -> Void)?, reach: CGFloat = 0, mark: (name: String, perform: () -> Void)? = nil,
+        pull: @escaping () -> Void
+    ) -> some View {
+        modifier(Shelved(open: open, reach: reach, mark: mark, pull: pull))
     }
 }
 
 private struct Shelved: ViewModifier {
     let open: (() -> Void)?
     let reach: CGFloat
+    let mark: (name: String, perform: () -> Void)?
     let pull: () -> Void
 
     @State private var isPressed = false
@@ -926,6 +957,9 @@ private struct Shelved: ViewModifier {
             .padding(.horizontal, -reach)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: "Show Details", pull)
+            .accessibilityActions {
+                if let mark { Button(mark.name, action: mark.perform) }
+            }
     }
 }
 

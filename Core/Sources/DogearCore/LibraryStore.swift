@@ -84,6 +84,22 @@ public struct LibraryStore: Sendable {
         try modelContext.save()
     }
 
+    /// Writes a Book's Reading status into the cached Book, so it shows without a refresh. Leaves
+    /// the Book's place in the library and every other row alone; nil when there's no such Book.
+    func mark(_ status: ReadingStatus, of bookID: Int, at date: Date) -> Book? {
+        var descriptor = FetchDescriptor<CachedBook>(predicate: #Predicate { $0.id == bookID })
+        descriptor.fetchLimit = 1
+        guard let cached = try? modelContext.fetch(descriptor).first,
+              var book = try? JSONDecoder().decode(Book.self, from: cached.payload)
+        else { return nil }
+        book.readStatus = status
+        book.markedAt = date
+        guard let payload = try? JSONEncoder().encode(book) else { return nil }
+        cached.payload = payload
+        try? modelContext.save()
+        return book
+    }
+
     func continueRows() -> ServerContinueRows {
         let cached = (try? modelContext.fetch(FetchDescriptor<CachedContinueRows>()))?.first
         return cached.flatMap { try? JSONDecoder().decode(ServerContinueRows.self, from: $0.payload) } ?? ServerContinueRows()

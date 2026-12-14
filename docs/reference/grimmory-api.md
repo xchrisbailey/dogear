@@ -87,6 +87,12 @@ Source: Grimmory v3.5.0 (`git clone --branch v3.5.0 https://github.com/grimmory-
 - Every progress save works the status out again from the save's percent: ≥ 99.5 gives `READ`, > 0.1 gives `READING` (`ReadingProgressService.calculateReadStatus`, `READING_THRESHOLD`/`COMPLETED_THRESHOLD`). A save between the two turns a hand-set `READ`, `PAUSED`, `PARTIALLY_READ`, `RE_READING`, `ABANDONED` or `WONT_READ` into `READING`, so a hand-set status lasts only until the next save from any client; a save at ≤ 0.1 leaves the status as it is rather than dropping it to `UNREAD`.
 - No app DTO exposes `readStatusModifiedTime` or `dateFinished`, so a Reading status can't be compared newest-wins the way a Position is (ADR 0002).
 
+### `PUT /api/v1/app/books/{bookId}/status`
+- Body `{"status": "READ"}`, any of the nine values (`app/dto/UpdateStatusRequest.java`). 200 with an empty body. The normal Bearer token; there's no permission flag, but the Book must be in one of the account's libraries: 403 `FORBIDDEN` ("Access denied to this book") or 404 `BOOK_NOT_FOUND`. A progress row is created if the reader has none.
+- The Server stamps `readStatusModifiedTime = now`; the call takes no client time. `READ` also sets `dateFinished = now` **only if it's null**, and the other values leave a stale `dateFinished` as it was.
+- It leaves the progress columns, per-file Positions, `lastReadTime`, KOReader and Hardcover untouched, so a Book marked `UNREAD` still reopens where the reader left off. The Continue lists change only because they filter on the status: anything but `READING`/`RE_READING` drops the Book.
+- Dogear marks a Book `READ` or `UNREAD` through `Library.mark` (`Core/Sources/DogearCore/Library.swift`), then writes the status into the cached Book itself, so the shelf, its filter and the catalog card need no refresh.
+
 ### Web Book DTO (`GET /api/v1/books/{id}`)
 - Different shape (`model/dto/Book.java`); its `epubProgress` is the only read that exposes `contentSourceProgressPercent` and `ttsPositionCfi` (from the most recent *file* row, `ReadingProgressService.enrichBookWithProgress`). Dogear doesn't use it.
 

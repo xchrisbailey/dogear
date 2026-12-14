@@ -8,11 +8,17 @@ struct CatalogCard: View {
     let library: Library
     /// The formats the reader has started, each with how far in.
     let progress: [FormatProgress]
+    /// How the shelf shows the Book, which decides the mark the button offers.
+    let shelfState: ShelfState
     /// The Book files that can be opened, one per format.
     let openable: [BookFile]
     @Binding var downloadProblem: String?
+    /// Marks the Book finished or unread, and its label is the one offered for `shelfState`.
+    let mark: (ReadingMark) -> Void
     let open: (BookFile) -> Void
     let putBack: () -> Void
+
+    private var markAction: ReadingMark { book.mark(showing: shelfState) }
 
     @Environment(AppModel.self) private var model
 
@@ -73,6 +79,8 @@ struct CatalogCard: View {
                             }
                         }
                         DownloadMenu(book: book, problem: $downloadProblem)
+                            .buttonStyle(OutlinedActionStyle())
+                        Button(markAction.name) { mark(markAction) }
                             .buttonStyle(OutlinedActionStyle())
                     }
                 }
