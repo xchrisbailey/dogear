@@ -57,7 +57,9 @@ public actor Library {
         }
         // The mark now stands on the Server, so one queued before it is no longer the later word.
         await positions.dropQueuedMark(bookID: bookID)
-        return await cache.mark(status, of: bookID, at: clock.now())
+        // A cache that can't be written costs the shelf the mark until the next refresh reads it
+        // from the Server; the mark itself stands.
+        return try? await cache.mark(status, of: bookID, at: clock.now())
     }
 
     /// Sends the marks queued while the Server was unreachable, then writes each one the Server
@@ -70,7 +72,7 @@ public actor Library {
     public func flushMarks(to shared: SharedPositions) async throws(RequestError) -> [QueuedMark] {
         let accepted = try await positions.flushMarks(to: shared)
         for mark in accepted {
-            _ = await cache.mark(mark.status, of: mark.bookID, at: mark.madeAt)
+            _ = try? await cache.mark(mark.status, of: mark.bookID, at: mark.madeAt)
         }
         return accepted
     }

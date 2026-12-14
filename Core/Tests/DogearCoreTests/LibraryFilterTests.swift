@@ -62,6 +62,14 @@ struct LibraryFilterTests {
         #expect(LibraryFilter.allCases.filter(\.showsContinueRows) == [.all, .notFinished, .inProgress])
     }
 
+    /// A search that found Books the filter hides says so, rather than looking like no results.
+    @Test func theFilterHidesWhatASearchFound() {
+        #expect(LibraryFilter.finished.hidesSearchResults(from: 2))
+        #expect(LibraryFilter.unread.hidesSearchResults(from: 1))
+        #expect(!LibraryFilter.finished.hidesSearchResults(from: 0))
+        #expect(!LibraryFilter.all.hidesSearchResults(from: 2))
+    }
+
     /// An empty filter names itself and the format beside it, and All keeps the Library's names.
     @Test func emptyResultsNameTheFilterAndTheFormat() {
         #expect(LibraryFilter.finished.emptyTitle(showing: .all) == "No finished Books here")

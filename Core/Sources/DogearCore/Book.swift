@@ -20,7 +20,6 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var readStatus: ReadingStatus?
     /// The Server's newest progress in the Book's ebooks, EPUB or PDF; nil if it has none.
     public var serverEbookProgress: ServerProgress?
-    /// The Server's progress in the audiobook; nil if it has none.
     public var serverAudiobookProgress: ServerProgress?
     /// When Dogear last set the Reading status here, which is later than any reading of the Book
     /// before it. A refresh starts the Book over, so the Server's status stands again then.
@@ -60,8 +59,12 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
 
     /// The newest Position recorded in the Book's files on this device, across all its formats.
     func newestPosition(including positions: [Position]) -> Position? {
-        let ids = Set(files.map(\.id))
-        return positions.filter { ids.contains($0.bookFileID) }.max { $0.recordedAt < $1.recordedAt }
+        newestPosition(in: Set(files.map(\.id)), including: positions)
+    }
+
+    /// The newest Position recorded in `fileIDs` on this device, if any.
+    func newestPosition(in fileIDs: Set<Int>, including positions: [Position]) -> Position? {
+        positions.filter { fileIDs.contains($0.bookFileID) }.max { $0.recordedAt < $1.recordedAt }
     }
 
     /// Each format once, in Grimmory's file order.

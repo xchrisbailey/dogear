@@ -51,7 +51,9 @@ public struct SharedPositions: Sendable {
         var request = URLRequest(url: server.appending(path: "api/v1/app/books/\(bookID)/status"))
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["status": status.rawValue])
+        // An empty body would have the Server refuse the mark for a reason that isn't the reader's.
+        guard let body = try? JSONEncoder().encode(["status": status.rawValue]) else { throw .serverChanged }
+        request.httpBody = body
         try await account.deliver(request)
     }
 
