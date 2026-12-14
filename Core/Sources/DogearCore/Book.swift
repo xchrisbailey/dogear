@@ -41,11 +41,15 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     /// How far through the Book the reader is: the newest of `positions` recorded in its Book
     /// files, unless the Server has seen newer reading of it. nil if it was never read.
     public func throughBook(including positions: [Position]) -> Double? {
-        let ids = Set(files.map(\.id))
-        let local = positions.filter { ids.contains($0.bookFileID) }.max { $0.recordedAt < $1.recordedAt }
-        guard let local else { return serverThroughBook }
+        guard let local = newestPosition(including: positions) else { return serverThroughBook }
         if let serverThroughBook, let serverLastRead, serverLastRead > local.recordedAt { return serverThroughBook }
         return local.location.throughBook
+    }
+
+    /// The newest Position recorded in the Book's files on this device, across all its formats.
+    func newestPosition(including positions: [Position]) -> Position? {
+        let ids = Set(files.map(\.id))
+        return positions.filter { ids.contains($0.bookFileID) }.max { $0.recordedAt < $1.recordedAt }
     }
 
     /// Each format once, in Grimmory's file order.
