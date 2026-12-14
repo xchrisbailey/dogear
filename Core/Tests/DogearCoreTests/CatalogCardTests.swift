@@ -28,8 +28,8 @@ struct CatalogCardTests {
     }
 
     @Test func aBookWithNoReadingStatusHasNotStarted() {
-        #expect(book().readingStatusName == "Not started")
-        #expect(book(readStatus: .paused).readingStatusName == "Paused")
+        #expect(book().readingStatusName() == "Not started")
+        #expect(book(readStatus: .paused).readingStatusName() == "Paused")
     }
 
     // MARK: The Server's progress in each format
@@ -168,7 +168,7 @@ struct CatalogCardTests {
 
         let book = try #require(try await signedInLibrary(on: server).refresh().first)
 
-        #expect(book.readingStatusName == "Finished")
+        #expect(book.readingStatusName() == "Finished")
         #expect(book.formatProgress() == [FormatProgress(kind: .read, throughBook: 0.995)])
     }
 

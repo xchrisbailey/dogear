@@ -120,7 +120,7 @@ struct CatalogCard: View {
                     .padding(.bottom, 10)
             }
             line("Formats", BookFormats.labels(for: book.files).joined(separator: " · "))
-            line("Status", book.readingStatusName)
+            line("Status", statusName)
             ForEach(progress) { entry in
                 line(entry.kind.name, entry.throughBook.formatted(.percent.precision(.fractionLength(0))))
             }
