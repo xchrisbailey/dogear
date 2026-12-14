@@ -608,7 +608,6 @@ private extension Range<Int> {
 
 private struct ShelvingLookup {
     private let positions: [Int: [Position]]
-    /// The marks made here that the Server hasn't accepted yet, by Book.
     private let marks: [Int: QueuedMark]
     private let downloads: [Int: Download.State]
 

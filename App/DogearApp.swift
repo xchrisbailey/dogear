@@ -273,7 +273,6 @@ final class AppModel {
         }
     }
 
-    /// How much reading is waiting for the Server: Positions and marks together.
     var waitingToSync: WaitingToSync { WaitingToSync(positions: outboxCount, marks: queuedMarks.count) }
 
     func signIn(address: String, username: String, password: String) async throws(SignInError) {

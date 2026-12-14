@@ -6,7 +6,6 @@ import SwiftUI
 struct CatalogCard: View {
     let book: Book
     let library: Library
-    /// The formats the reader has started, each with how far in.
     let progress: [FormatProgress]
     /// Grimmory's Reading status as the card names it, which a mark made here changes.
     let statusName: String
