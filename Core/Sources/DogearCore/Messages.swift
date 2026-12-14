@@ -147,6 +147,24 @@ extension BookKind {
     }
 }
 
+extension LibraryFilter {
+    /// What an empty Library says under the filter and format: "No unread audiobooks here".
+    public func emptyTitle(showing kind: BookKind) -> String {
+        switch self {
+        case .all:
+            switch kind {
+            case .all: "Nothing here"
+            case .ebooks: "No Books here"
+            case .audiobooks: "No audiobooks here"
+            }
+        case .notFinished: "No unfinished \(kind == .audiobooks ? "audiobooks" : "Books") here"
+        case .unread: "No unread \(kind == .audiobooks ? "audiobooks" : "Books") here"
+        case .inProgress: "No \(kind == .audiobooks ? "audiobooks" : "Books") in progress here"
+        case .finished: "No finished \(kind == .audiobooks ? "audiobooks" : "Books") here"
+        }
+    }
+}
+
 extension Navigation {
     /// The title for browsing `scope`.
     public func name(of scope: BookScope) -> String {
