@@ -103,6 +103,16 @@ extension ReadingStatus {
     }
 }
 
+extension FormatProgress.Kind {
+    /// What the catalog card calls the line.
+    public var name: String {
+        switch self {
+        case .read: "Read"
+        case .listened: "Listened"
+        }
+    }
+}
+
 extension BookKind {
     public var name: String {
         switch self {
