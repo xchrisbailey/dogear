@@ -52,6 +52,10 @@ _Avoid_: Server progress, sync progress
 Positions recorded on the device that have not yet been accepted by the Server.
 _Avoid_: Queue, pending sync, backlog
 
+**Reading status**:
+Grimmory's per-Book state of the reader's relationship with a Book, such as Unread, Reading or Read. It covers listening too; the UI says "listened" where that reads better. The Server sets it from Positions and the user can set it by hand.
+_Avoid_: Read state, finished flag, completion
+
 **Stale entry**:
 An Outbox entry recorded earlier than the Shared position the Server already holds; it is discarded rather than pushed.
 
