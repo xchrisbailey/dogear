@@ -35,6 +35,9 @@ extension Book {
     /// How the shelf shows the Book.
     public var shelfState: ShelfState { readStatus?.shelfState ?? .untouched }
 
+    /// Grimmory's exact Reading status, as the catalog card shows it; a Book with none is "Not started".
+    public var readingStatusName: String { (readStatus ?? .unread).name }
+
     /// How a finished Book is said: "Listened" only when it has nothing to read.
     public var finishedWord: String {
         files.contains { $0.format != .audiobook } || files.isEmpty ? "Finished" : "Listened"
