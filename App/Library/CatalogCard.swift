@@ -6,8 +6,8 @@ import SwiftUI
 struct CatalogCard: View {
     let book: Book
     let library: Library
-    /// nil when the Book was never read.
-    let throughBook: Double?
+    /// The formats the reader has started, each with how far in.
+    let progress: [FormatProgress]
     /// The Book files that can be opened, one per format.
     let openable: [BookFile]
     @Binding var downloadProblem: String?
@@ -112,8 +112,9 @@ struct CatalogCard: View {
                     .padding(.bottom, 10)
             }
             line("Formats", BookFormats.labels(for: book.files).joined(separator: " · "))
-            if let throughBook {
-                line("Progress", "\(throughBook.formatted(.percent.precision(.fractionLength(0)))) through")
+            line("Status", book.readingStatusName)
+            ForEach(progress) { entry in
+                line(entry.kind.name, entry.throughBook.formatted(.percent.precision(.fractionLength(0))))
             }
             if !onDevice.isEmpty {
                 line("On this device", onDevice.joined(separator: " · "))
