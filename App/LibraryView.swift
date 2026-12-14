@@ -61,10 +61,12 @@ struct LibraryView: View {
     private var showsSimpleList: Bool { LibraryAppearance(stored: storedLibrary) == .list }
 
     var body: some View {
-        // Looked up per Book file below, so each spine doesn't search every Position and Download.
-        let shelving = ShelvingLookup(positions: model.recordedPositions, downloads: model.downloadList)
+        // Looked up per Book below, so each spine doesn't search every Position and Download.
+        let shelving = ShelvingLookup(
+            positions: model.recordedPositions, marks: model.queuedMarks, downloads: model.downloadList
+        )
         // Filtered as the shelves are drawn, not when the cache is read, because a Position
-        // recorded here moves a Book between groups before the Server hears of it.
+        // recorded here, or a mark made here, moves a Book between groups before the Server hears.
         let shown = books.filter { filter.includes($0, shelfState: shelving.shelfState(of: $0)) }
         let shelved = ebooks(in: shown)
         let racked = audiobooks(in: shown)
@@ -216,6 +218,7 @@ struct LibraryView: View {
                 CatalogCard(
                     book: pulled, library: library,
                     progress: pulled.formatProgress(including: model.recordedPositions),
+                    statusName: shelving.statusName(of: pulled),
                     shelfState: shelving.shelfState(of: pulled),
                     openable: pulled.openableFiles(),
                     downloadProblem: $downloadProblem,
@@ -251,6 +254,8 @@ struct LibraryView: View {
             guard hasLoaded else { return }
             await showCached()
         }
+        // A mark sent for us since the last refresh changes the cached Book the card and shelf read.
+        .onChange(of: model.queuedMarks) { Task { await showCached() } }
     }
 
     /// The scope's name, one search field and the format filter, scrolling with the shelves.
@@ -345,6 +350,8 @@ struct LibraryView: View {
         // A library or shelf removed on the Server can't stay selected.
         if !navigation.contains(scope) { scope = .everything }
         books = await library.books(in: scope, matching: search, showing: kind)
+        // The card shows a Book taken off the shelf, which a flush since may have changed.
+        if let shown = pulled, let fresh = books.first(where: { $0.id == shown.id }) { pulled = fresh }
     }
 
     /// Only on the whole library, where they're a way back in rather than part of a search, and
@@ -499,12 +506,13 @@ struct LibraryView: View {
         let books: [Book]
     }
 
-    /// Marks the Book finished or unread on the Server. Core writes the new status into the cached
-    /// Book, so the shelf, the filter and the card show it without a refresh.
+    /// Marks the Book finished or unread. Core sends it, or holds it on the device when the Server
+    /// is unreachable, and shows it on the shelf, in the filter and on the card either way.
     private func mark(_ action: ReadingMark, of book: Book) async {
         do {
             let marked = try await library.mark(action.status, of: book.id)
             await showCached()
+            await model.showReading()
             if let marked, pulled?.id == marked.id { pulled = marked }
         } catch {
             markProblem = error.markDescription
@@ -561,7 +569,7 @@ struct LibraryView: View {
             problem = error
         }
         await showCached()
-        await model.showContinueRows()
+        await model.showReading()
         hasLoaded = true
     }
 
@@ -572,8 +580,8 @@ struct LibraryView: View {
     }
 }
 
-/// Positions and Downloads by Book file, built once per update of the shelves. A large library
-/// otherwise searched every Position and Download for every spine on each progress tick.
+/// Positions, queued marks and Downloads by Book, built once per update of the shelves. A large
+/// library otherwise searched every Position and Download for every spine on each progress tick.
 /// Which shelf of ebooks this is, by its first spine. Not a plain `Int`, so it never equals a
 /// Book's id in the same lazy stack.
 private struct ShelfID: Hashable {
@@ -586,10 +594,13 @@ private extension Range<Int> {
 
 private struct ShelvingLookup {
     private let positions: [Int: [Position]]
+    /// The marks made here that the Server hasn't accepted yet, by Book.
+    private let marks: [Int: QueuedMark]
     private let downloads: [Int: Download.State]
 
-    init(positions: [Position], downloads: DownloadList) {
+    init(positions: [Position], marks: [Int: QueuedMark], downloads: DownloadList) {
         self.positions = Dictionary(grouping: positions, by: \.bookFileID)
+        self.marks = marks
         // The first for each Book file, as `DownloadList.download(bookFileID:)` finds.
         self.downloads = Dictionary(downloads.downloads.map { ($0.bookFileID, $0.state) }, uniquingKeysWith: { first, _ in first })
     }
@@ -599,7 +610,12 @@ private struct ShelvingLookup {
     }
 
     func shelfState(of book: Book) -> ShelfState {
-        book.shelfState(including: positions(of: book))
+        book.shelfState(including: positions(of: book), mark: marks[book.id])
+    }
+
+    /// The Book's Reading status as the card names it, which follows a mark made here.
+    func statusName(of book: Book) -> String {
+        book.readingStatusName(showing: marks[book.id], including: positions(of: book))
     }
 
     private func positions(of book: Book) -> [Position] {

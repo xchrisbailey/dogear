@@ -56,6 +56,10 @@ _Avoid_: Queue, pending sync, backlog
 Grimmory's per-Book state of the reader's relationship with a Book, such as Unread, Reading or Read. It covers listening too; the UI says "listened" where that reads better. The Server sets it from Positions and the user can set it by hand.
 _Avoid_: Read state, finished flag, completion
 
+**Queued mark**:
+A mark made on the device that the Server hasn't accepted yet: the reader set a Book finished or unread, and Dogear holds it until the Server can take it. At most one per Book, and a Position recorded after it cancels it, as the Server would take that save in after the mark.
+_Avoid_: Pending mark, offline mark, mark queue
+
 **Stale entry**:
 An Outbox entry recorded earlier than the Shared position the Server already holds; it is discarded rather than pushed.
 

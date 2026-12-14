@@ -8,6 +8,8 @@ struct CatalogCard: View {
     let library: Library
     /// The formats the reader has started, each with how far in.
     let progress: [FormatProgress]
+    /// Grimmory's Reading status as the card names it, which a mark made here changes.
+    let statusName: String
     /// How the shelf shows the Book, which decides the mark the button offers.
     let shelfState: ShelfState
     /// The Book files that can be opened, one per format.
@@ -120,7 +122,7 @@ struct CatalogCard: View {
                     .padding(.bottom, 10)
             }
             line("Formats", BookFormats.labels(for: book.files).joined(separator: " · "))
-            line("Status", book.readingStatusName)
+            line("Status", statusName)
             ForEach(progress) { entry in
                 line(entry.kind.name, entry.throughBook.formatted(.percent.precision(.fractionLength(0))))
             }

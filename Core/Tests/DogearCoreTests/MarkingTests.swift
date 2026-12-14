@@ -53,9 +53,13 @@ struct MarkingTests {
     private func library(on server: FakeGrimmory, clock: any WallClock = SystemClock()) throws -> Library {
         Library(
             account: Account(urlSession: server.session, tokenStore: tokenStore, clock: clock),
-            store: try LibraryStore(url: storeURL), clock: clock
+            store: try LibraryStore(url: storeURL),
+            positions: Positions(store: try PositionStore(url: marksURL), clock: clock), clock: clock
         )
     }
+
+    /// Where a mark made offline waits, on its own store so the Library's is the only writer.
+    private var marksURL: URL { storeURL.deletingLastPathComponent().appending(path: "Marks.store") }
 
     /// 2027: after every Shared position the fake Server holds.
     private func clockAfterTheServer() -> TestClock { TestClock(Date(timeIntervalSince1970: 1_800_000_000)) }
@@ -141,20 +145,6 @@ struct MarkingTests {
         clock.advance(by: 60)
         try await here.record(.epub(EPUBLocation(href: "OEBPS/ch04.xhtml", throughChapter: 0.3, throughBook: 0.5)), bookFileID: 4, bookID: 4)
         #expect(marked.shelfState(including: await here.all()) == .inProgress)
-    }
-
-    /// Offline, the mark fails and nothing changes: the next ticket queues it instead.
-    @Test func anUnreachableServerLeavesTheStatusAsItWas() async throws {
-        let server = FakeGrimmory()
-        server.shelve([FakeGrimmory.atomicHabits])
-        let library = try await signedInLibrary(on: server)
-        let before = try await library.refresh()
-        server.setKind(.unreachable)
-
-        await #expect(throws: RequestError.unreachable) { try await library.mark(.read, of: 4) }
-
-        #expect(await library.cachedBooks() == before)
-        #expect(await library.books(in: .everything).map(\.shelfState) == [.inProgress])
     }
 
     /// A refused or gone Book says so, the same as elsewhere, and keeps its status.

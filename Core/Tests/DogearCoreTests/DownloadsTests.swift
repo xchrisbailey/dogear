@@ -29,7 +29,9 @@ struct DownloadsTests {
     }
 
     func book(_ id: Int, _ account: Account) async throws -> Book {
-        try #require(try await Library(account: account, store: LibraryStore(url: Self.directory().appending(path: "Library.store"))).refresh().first { $0.id == id })
+        let store = try LibraryStore(url: Self.directory().appending(path: "Library.store"))
+        let positions = Positions(store: try PositionStore(url: Self.directory().appending(path: "Positions.store")))
+        return try #require(try await Library(account: account, store: store, positions: positions).refresh().first { $0.id == id })
     }
 
     @Test(arguments: [
@@ -149,7 +151,9 @@ struct DownloadsTests {
         #expect(list.totalBytes == 20)
         // A Book that leaves the library keeps its Downloads until the reader removes them.
         server.shelve([])
-        _ = try await Library(account: account, store: LibraryStore(url: Self.directory().appending(path: "Library.store"))).refresh()
+        let store = try LibraryStore(url: Self.directory().appending(path: "Library.store"))
+        let positions = Positions(store: try PositionStore(url: Self.directory().appending(path: "Positions.store")))
+        _ = try await Library(account: account, store: store, positions: positions).refresh()
         #expect(await downloads.list.downloads.count == 3)
 
         await downloads.remove(bookFileID: 31)

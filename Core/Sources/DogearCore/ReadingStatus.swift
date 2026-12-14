@@ -63,25 +63,79 @@ public enum ShelfState: Sendable, Hashable, CaseIterable {
     static let finishedThroughBook = 0.995
 }
 
+/// A mark made on the device that the Server hasn't accepted yet: the reader set the Book
+/// finished or unread, and the device holds it until it can send it. At most one per Book, and a
+/// Position recorded after it cancels it.
+public struct QueuedMark: Codable, Sendable, Equatable {
+    public var bookID: Int
+    /// The Reading status the reader set.
+    public var status: ReadingStatus
+    /// The Reading status the Server will hold once this device's queued Positions arrive, which it
+    /// must still hold for the mark to be sent: another client may have read or marked the Book
+    /// since. nil when it will have none.
+    public var seen: ReadingStatus?
+    /// When the reader made the mark, by the device clock. Reading recorded after it is later still.
+    public var madeAt: Date
+
+    public init(bookID: Int, status: ReadingStatus, seen: ReadingStatus?, madeAt: Date) {
+        self.bookID = bookID
+        self.status = status
+        self.seen = seen
+        self.madeAt = madeAt
+    }
+}
+
 extension Book {
     /// How the shelf shows the Book, as the Server last saw it.
     public var shelfState: ShelfState { readStatus?.shelfState ?? .untouched }
 
-    /// Grimmory's exact Reading status, as the catalog card shows it; a Book with none is "Not started".
-    public var readingStatusName: String { (readStatus ?? .unread).name }
-
-    /// How the shelf shows the Book, given the Positions recorded here. One newer than the Server's
-    /// `lastReadTime` decides as the Server would once it arrives: Read at 99.5 % or more, Reading
-    /// above 0.1 %, so a Book finished offline recedes at once, and one read on after being marked
-    /// finished gains its ribbon back. At 0.1 % or below, when the Server has read more recently,
-    /// or when the reader marked the Book after that reading, its Reading status stands.
-    public func shelfState(including positions: [Position]) -> ShelfState {
-        guard let local = newestPosition(including: positions),
+    /// How the shelf shows the Book, given the Positions recorded here and a mark not sent yet.
+    ///
+    /// A Position newer than the Server's `lastReadTime` decides as the Server would once it
+    /// arrives: Read at 99.5 % or more, Reading above 0.1 %, so a Book finished offline recedes at
+    /// once, and one read on after being marked finished gains its ribbon back. At 0.1 % or below,
+    /// when the Server has read more recently, or when the reader marked the Book after that
+    /// reading, its Reading status stands. A queued mark is another such action: the later of it
+    /// and the newest Position decides, and the Server's later reading outranks both.
+    public func shelfState(including positions: [Position], mark: QueuedMark? = nil) -> ShelfState {
+        let local = newestPosition(including: positions)
+        if let mark, queuedMarkDecides(mark, than: local) { return mark.status.shelfState }
+        guard let local,
               serverLastRead.map({ $0 <= local.recordedAt }) ?? true,
               markedAt.map({ $0 < local.recordedAt }) ?? true,
               let predicted = ShelfState(throughBook: local.location.throughBook)
         else { return shelfState }
         return predicted
+    }
+
+    /// Grimmory's exact Reading status, as the catalog card shows it, which follows a queued mark
+    /// the shelf follows; a Book with none is "Not started".
+    public func readingStatusName(showing mark: QueuedMark? = nil, including positions: [Position] = []) -> String {
+        if let mark, queuedMarkDecides(mark, than: newestPosition(including: positions)) { return mark.status.name }
+        return (readStatus ?? .unread).name
+    }
+
+    /// The Reading status the Server will hold once this device's unsent Positions arrive, which is
+    /// the one a queued mark is compared against at the flush: Read at 99.5 % or more, Reading
+    /// above 0.1 %, and otherwise the Server's own status.
+    public func predictedStatus(including positions: [Position]) -> ReadingStatus? {
+        // Only a Position the Server takes can move its status: an EPUB's without a CFI stays here.
+        let ids = Set(files.map(\.id))
+        guard let local = positions
+                .filter({ ids.contains($0.bookFileID) && $0.location.canBeShared })
+                .max(by: { $0.recordedAt < $1.recordedAt }),
+              serverLastRead.map({ $0 <= local.recordedAt }) ?? true,
+              let predicted = ShelfState(throughBook: local.location.throughBook)
+        else { return readStatus }
+        return predicted == .finished ? .read : .reading
+    }
+
+    /// Whether a mark not sent yet is the later word on the Book. A mark made at the same moment as
+    /// a Position counts as later, the reader having read and then marked the Book.
+    private func queuedMarkDecides(_ mark: QueuedMark, than local: Position?) -> Bool {
+        local.map({ $0.recordedAt <= mark.madeAt }) ?? true
+            && serverLastRead.map({ $0 <= mark.madeAt }) ?? true
+            && markedAt.map({ $0 <= mark.madeAt }) ?? true
     }
 
     /// The mark the catalog card and the shelf's VoiceOver action offer for the Book, as the shelf
