@@ -23,6 +23,8 @@ struct LibraryView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.palette) private var palette
     @AppStorage(AppearancePreferences.libraryKey) private var storedLibrary: String?
+    /// The Reading status filter, kept for the whole app.
+    @AppStorage(AppearancePreferences.libraryFilterKey) private var storedFilter: String?
     @State private var downloadProblem: String?
     @State private var coverColors = CoverColors()
     /// The scroll view's width, which decides how many spines and cases a shelf holds.
@@ -37,13 +39,15 @@ struct LibraryView: View {
 
     private var query: Query { Query(scope: scope, search: search, kind: kind) }
 
+    private var filter: LibraryFilter { LibraryFilter(stored: storedFilter) }
+
     /// Books with an ebook file stand on the shelves; an unsupported one still has its place.
-    private var ebooks: [Book] {
+    private func ebooks(in books: [Book]) -> [Book] {
         kind == .audiobooks ? [] : books.filter { $0.files.contains { $0.format != .audiobook } }
     }
 
     /// Books with an audiobook file sit in cassette cases. A Book with both is in both.
-    private var audiobooks: [Book] {
+    private func audiobooks(in books: [Book]) -> [Book] {
         kind == .ebooks ? [] : books.filter { $0.files.contains { $0.format == .audiobook } }
     }
 
@@ -56,10 +60,13 @@ struct LibraryView: View {
     private var showsSimpleList: Bool { LibraryAppearance(stored: storedLibrary) == .list }
 
     var body: some View {
-        let shelved = ebooks
-        let racked = audiobooks
         // Looked up per Book file below, so each spine doesn't search every Position and Download.
         let shelving = ShelvingLookup(positions: model.recordedPositions, downloads: model.downloadList)
+        // Filtered as the shelves are drawn, not when the cache is read, because a Position
+        // recorded here moves a Book between groups before the Server hears of it.
+        let shown = books.filter { filter.includes($0, shelfState: shelving.shelfState(of: $0)) }
+        let shelved = ebooks(in: shown)
+        let racked = audiobooks(in: shown)
         let continuing = showsContinueRows ? model.continueRows.entries(showing: kind) : []
         let headed = !shelved.isEmpty && !racked.isEmpty
         ScrollView {
@@ -82,7 +89,7 @@ struct LibraryView: View {
                     .padding(.horizontal, Self.inset)
                     .padding(.bottom, 16)
                 }
-                if !books.isEmpty {
+                if !shown.isEmpty {
                     TipView(CatalogCardTip())
                         .tipBackground(palette.raised)
                         .tint(palette.paperAction)
@@ -91,7 +98,7 @@ struct LibraryView: View {
                         .padding(.horizontal, Self.inset)
                         .padding(.bottom, 16)
                 }
-                if hasLoaded, books.isEmpty, problem == nil {
+                if hasLoaded, shown.isEmpty, problem == nil {
                     emptyState
                         .padding(.horizontal, Self.inset)
                         .padding(.vertical, 24)
@@ -103,7 +110,7 @@ struct LibraryView: View {
                     continueShelf(continuing, onShelf: !showsSimpleList)
                 }
                 if showsSimpleList {
-                    ForEach(books) { book in
+                    ForEach(shown) { book in
                         BookRow(
                             book: book,
                             cover: listCover(for: book),
@@ -247,9 +254,37 @@ struct LibraryView: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            SearchField(text: $search)
+            SearchField(text: $search, filter: filter, choose: choose)
+            if filter != .all {
+                filterTag
+            }
             Segments(selection: $kind, choices: BookKind.allCases.map { (name: $0.name, value: $0) })
         }
+    }
+
+    private func choose(_ chosen: LibraryFilter) {
+        // Nothing saved for All, so the Library reads like one that never chose.
+        storedFilter = chosen == .all ? nil : chosen.rawValue
+    }
+
+    /// Names the filter and takes it off, so a filtered Library never looks like a lost one.
+    private var filterTag: some View {
+        Button { choose(.all) } label: {
+            HStack(spacing: 6) {
+                Text(filter.name)
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.onAccent)
+            .padding(.horizontal, 12)
+            .background(palette.accent, in: .capsule)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Filter: \(filter.name)")
+        .accessibilityHint("Removes the filter")
     }
 
     /// Where the Books end and the Audiobooks begin. The objects say which is which, so the
@@ -270,8 +305,20 @@ struct LibraryView: View {
                 Button("Clear Search") { search = "" }
                     .buttonStyle(OutlinedActionStyle(fillsWidth: false))
             }
+        } else if filter != .all, !books.isEmpty {
+            // There are Books, just not under this filter: say which, and offer the way out.
+            VStack(spacing: 12) {
+                ContentUnavailableView(
+                    filter.emptyTitle(showing: kind),
+                    systemImage: "line.3.horizontal.decrease.circle"
+                )
+                Button("Show All") { choose(.all) }
+                    .buttonStyle(OutlinedActionStyle(fillsWidth: false))
+            }
         } else if scope != .everything || kind != .all {
-            ContentUnavailableView(kind == .audiobooks ? "No audiobooks here" : kind == .ebooks ? "No Books here" : "Nothing here", systemImage: "books.vertical")
+            ContentUnavailableView(
+                LibraryFilter.all.emptyTitle(showing: kind), systemImage: "books.vertical"
+            )
         } else if !canSync {
             // Nothing cached and no Server to ask, which isn't the same as an empty library.
             ContentUnavailableView(
@@ -291,9 +338,10 @@ struct LibraryView: View {
         books = await library.books(in: scope, matching: search, showing: kind)
     }
 
-    /// Only on the whole library, where they're a way back in rather than part of a search.
+    /// Only on the whole library, where they're a way back in rather than part of a search, and
+    /// only while the filter wants Books the reader hasn't finished.
     private var showsContinueRows: Bool {
-        scope == .everything && search.trimmingCharacters(in: .whitespaces).isEmpty
+        filter.showsContinueRows && scope == .everything && search.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// The Book files the reader was last in, most recent first: one card in view, the rest a
@@ -571,9 +619,11 @@ private struct ShelfRow: ViewModifier {
     }
 }
 
-/// The Library's one search field, on paper.
+/// The Library's one search field, on paper, with the Reading status filter at its end.
 private struct SearchField: View {
     @Binding var text: String
+    let filter: LibraryFilter
+    let choose: (LibraryFilter) -> Void
 
     @Environment(\.palette) private var palette
 
@@ -596,15 +646,43 @@ private struct SearchField: View {
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
+            filterMenu
         }
         .font(.body)
         .padding(.leading, 12)
-        .padding(.trailing, text.isEmpty ? 12 : 0)
+        .padding(.trailing, 2)
         .frame(minHeight: 44)
         .background(palette.raised, in: .rect(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.boundary, lineWidth: 1) }
         .environment(\.colorScheme, .light)
         .tint(palette.paperAction)
+    }
+
+    /// The Reading status filter, filled while it hides anything.
+    private var filterMenu: some View {
+        Menu {
+            ForEach(LibraryFilter.allCases, id: \.self) { option in
+                Button {
+                    choose(option)
+                } label: {
+                    if option == filter {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(filter == .all ? palette.inkSecondary : palette.onAccent)
+                .frame(width: 42, height: 42)
+                .background { if filter != .all { Circle().fill(palette.accent) } }
+                .contentShape(.circle)
+        }
+        .accessibilityLabel("Filter")
+        .accessibilityValue(filter.name)
+        .accessibilityHint("Shows finished, unread or in-progress Books only")
     }
 }
 
