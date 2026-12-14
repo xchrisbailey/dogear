@@ -159,15 +159,15 @@ struct MarkingTests {
 
     /// A refused or gone Book says so, the same as elsewhere, and keeps its status.
     @Test(arguments: [
-        ("PUT", "/api/v1/app/books/4/status", "error-403", 403, RequestError.forbidden),
-        ("PUT", "/api/v1/app/books/4/status", "error-404-book", 404, RequestError.notFound),
+        ("error-403", 403, RequestError.forbidden),
+        ("error-404-book", 404, RequestError.notFound),
     ])
-    func aMarkTheServerRefusesKeepsTheStatus(method: String, path: String, fixture: String, status: Int, error: RequestError) async throws {
+    func aMarkTheServerRefusesKeepsTheStatus(fixture: String, status: Int, error: RequestError) async throws {
         let server = FakeGrimmory()
         server.shelve([FakeGrimmory.atomicHabits])
         let library = try await signedInLibrary(on: server)
         let before = try await library.refresh()
-        server.answer(method, path, with: FakeGrimmory.fixture(fixture, status: status))
+        server.answer("PUT", "/api/v1/app/books/4/status", with: FakeGrimmory.fixture(fixture, status: status))
 
         await #expect(throws: error) { try await library.mark(.read, of: 4) }
 

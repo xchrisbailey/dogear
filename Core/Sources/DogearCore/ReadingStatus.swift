@@ -25,7 +25,7 @@ public enum ReadingStatus: String, Codable, Sendable, CaseIterable, Hashable {
 
 /// What marking a Book does, as the catalog card's button and the shelf's VoiceOver action put it:
 /// set it finished, say listened for a Book with nothing to read, or set it back to unread.
-public enum ReadingMark: Sendable, Hashable, CaseIterable {
+public enum ReadingMark: Sendable, Hashable {
     case finished
     case listened
     case unread
@@ -89,11 +89,14 @@ extension Book {
     /// finished or in progress is marked unread, the same button undoing it.
     public func mark(showing shelfState: ShelfState) -> ReadingMark {
         guard shelfState == .untouched else { return .unread }
-        return finishedWord == "Listened" ? .listened : .finished
+        return isListened ? .listened : .finished
     }
 
     /// How a finished Book is said: "Listened" only when it has nothing to read.
-    public var finishedWord: String {
-        files.contains { $0.format != .audiobook } || files.isEmpty ? "Finished" : "Listened"
+    public var finishedWord: String { isListened ? "Listened" : "Finished" }
+
+    /// Whether finishing the Book means listening to it, since there's nothing to read.
+    private var isListened: Bool {
+        !files.isEmpty && !files.contains { $0.format != .audiobook }
     }
 }
