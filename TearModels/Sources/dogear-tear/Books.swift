@@ -10,6 +10,15 @@ enum Books {
 
     static func bookID(file: Int) -> Int { file }
 
+    /// The two Books as the Library caches them, with no Reading status to start with.
+    static let all = [epubFile, pdfFile].map { file in
+        Book(
+            id: bookID(file: file), title: "Book \(file)", authors: [],
+            files: [BookFile(id: file, format: file == epubFile ? .epub : .pdf, isSupported: true)],
+            primaryFileID: file, ebookCover: nil, audiobookCover: nil
+        )
+    }
+
     static func location(file: Int, n: Int) -> Position.Location {
         if file == epubFile {
             return .epub(EPUBLocation(

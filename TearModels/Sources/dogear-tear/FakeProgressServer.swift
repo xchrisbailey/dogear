@@ -37,10 +37,23 @@ final class FakeProgressServer: Sendable {
         var heldBefore: HeldReading?
     }
 
+    struct StatusPut: Sendable {
+        var bookID: Int
+        /// The Reading status the mark set.
+        var status: String
+        /// What the Server held before it, which the mark was compared against.
+        var held: String?
+    }
+
     private struct State {
         var epub: [Int: Held] = [:]
         var pdf: [Int: Held] = [:]
         var pushes: [Push] = []
+        /// The Reading status per Book, as Grimmory keeps it.
+        var readStatus: [Int: String] = [:]
+        var statusPuts: [StatusPut] = []
+        /// Whether the Server answers at all, like an outage.
+        var isDown = false
     }
 
     static let address = URL(string: "https://grimmory.example")!
@@ -52,8 +65,15 @@ final class FakeProgressServer: Sendable {
     }
 
     var pushes: [Push] { state.withLock { $0.pushes } }
+    var statusPuts: [StatusPut] { state.withLock { $0.statusPuts } }
 
-    /// Reading done in the web reader: the Shared position moves, stamped now.
+    func status(bookID: Int) -> String? { state.withLock { $0.readStatus[bookID] } }
+
+    /// The Server stops answering or starts again, as an outage would.
+    func setDown(_ down: Bool) { state.withLock { $0.isDown = down } }
+
+    /// Reading done in the web reader: the Shared position moves, stamped now, and the Server works
+    /// the Reading status out from it again, as it does on every save.
     func webRead(bookID: Int, location: Position.Location) {
         let now = clock.now()
         state.withLock { state in
@@ -69,24 +89,58 @@ final class FakeProgressServer: Sendable {
             case .audiobook:
                 break
             }
+            state.readStatus[bookID] = Self.recomputed(location.throughBook * 100, held: state.readStatus[bookID])
+        }
+    }
+
+    /// A mark made in the web reader, which sets the status by hand as Dogear's does.
+    func webMark(bookID: Int, status: String) {
+        state.withLock { $0.readStatus[bookID] = status }
+    }
+
+    /// Grimmory's rule for a save: Read at 99.5 % or more, Reading above 0.1 %, and below that it
+    /// keeps a status that isn't already the same as Unread (`calculateReadStatus`).
+    private static func recomputed(_ percent: Double, held: String?) -> String {
+        switch percent {
+        case 99.5...: "READ"
+        case 0.1...: "READING"
+        default: ["UNREAD", "UNSET", nil].contains(held) ? "UNREAD" : held!
         }
     }
 
     func handle(_ request: URLRequest, body: Data?) -> (Int, Data) {
         let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
-        guard parts.count == 6, parts[5] == "progress", let bookID = Int(parts[4]) else { return (404, Data()) }
-        if request.httpMethod == "PUT" {
-            return (put(bookID: bookID, body: body), Data())
-        }
-        return state.withLock { state in
-            var out: [String: Any] = [:]
-            if let e = state.epub[bookID] {
-                out["epubProgress"] = ["cfi": e.cfi as Any, "href": e.href as Any, "percentage": e.percentage, "updatedAt": Self.stamp(e.updatedAt)]
+        guard parts.count == 6, parts.starts(with: ["api", "v1", "app", "books"]), let bookID = Int(parts[4])
+        else { return (404, Data()) }
+        // Nothing answers at all while it's down, as offline does.
+        if state.withLock({ $0.isDown }) { return (Self.noAnswer, Data()) }
+        switch parts[5] {
+        case "progress":
+            if request.httpMethod == "PUT" {
+                return (put(bookID: bookID, body: body), Data())
             }
-            if let p = state.pdf[bookID] {
-                out["pdfProgress"] = ["page": p.page as Any, "percentage": p.percentage, "updatedAt": Self.stamp(p.updatedAt)]
+            return state.withLock { state in
+                var out: [String: Any] = [:]
+                if let status = state.readStatus[bookID] { out["readStatus"] = status }
+                if let e = state.epub[bookID] {
+                    out["epubProgress"] = ["cfi": e.cfi as Any, "href": e.href as Any, "percentage": e.percentage, "updatedAt": Self.stamp(e.updatedAt)]
+                }
+                if let p = state.pdf[bookID] {
+                    out["pdfProgress"] = ["page": p.page as Any, "percentage": p.percentage, "updatedAt": Self.stamp(p.updatedAt)]
+                }
+                return (200, try! JSONSerialization.data(withJSONObject: out))
             }
-            return (200, try! JSONSerialization.data(withJSONObject: out))
+        case "status":
+            guard request.httpMethod == "PUT", let body,
+                  let status = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["status"] as? String
+            else { return (400, Data()) }
+            state.withLock { state in
+                state.statusPuts.append(StatusPut(bookID: bookID, status: status, held: state.readStatus[bookID]))
+                state.readStatus[bookID] = status
+            }
+            return (200, Data())
+        default:
+            return (404, Data())
         }
     }
 
@@ -114,9 +168,13 @@ final class FakeProgressServer: Sendable {
                     cfi: data, href: progress["positionHref"] as? String, percentage: percent, updatedAt: now, isWebRead: false
                 )
             }
+            state.readStatus[bookID] = Self.recomputed(percent, held: state.readStatus[bookID])
             return 200
         }
     }
+
+    /// A status no Server answers with: the request fails as an unreachable one does.
+    static let noAnswer = 0
 
     static func stamp(_ date: Date) -> String {
         date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
@@ -156,6 +214,10 @@ final class FakeProtocol: URLProtocol, @unchecked Sendable {
         // A real round trip takes time, so other work on the device runs while a request is out.
         Thread.sleep(forTimeInterval: 0.005)
         let (status, body) = handler(request, Self.body(of: request))
+        guard status != FakeProgressServer.noAnswer else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
