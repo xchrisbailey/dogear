@@ -16,11 +16,13 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     /// 0…1 through the Book as the Server last saw it, and when; nil if never read anywhere.
     public var serverThroughBook: Double?
     public var serverLastRead: Date?
+    /// The Server's Reading status; nil when it has none, or one this Dogear doesn't know.
+    public var readStatus: ReadingStatus?
 
     public init(
         id: Int, title: String, authors: [String], files: [BookFile], primaryFileID: Int?,
         ebookCover: Cover?, audiobookCover: Cover?, libraryID: Int? = nil, shelfIDs: [Int] = [],
-        serverThroughBook: Double? = nil, serverLastRead: Date? = nil
+        serverThroughBook: Double? = nil, serverLastRead: Date? = nil, readStatus: ReadingStatus? = nil
     ) {
         self.id = id
         self.title = title
@@ -33,6 +35,7 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         self.shelfIDs = shelfIDs
         self.serverThroughBook = serverThroughBook
         self.serverLastRead = serverLastRead
+        self.readStatus = readStatus
     }
 
     /// How far through the Book the reader is: the newest of `positions` recorded in its Book

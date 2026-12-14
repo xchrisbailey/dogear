@@ -157,6 +157,8 @@ private struct LibraryClient {
         /// A percentage.
         var readProgress: Double?
         var lastReadTime: String?
+        /// Absent when the reader has no progress row for the Book, or its status was reset.
+        var readStatus: String?
     }
 
     private struct AudiobookInfo: Decodable {
@@ -242,7 +244,9 @@ private struct LibraryClient {
             audiobookCover: detail.audiobookCoverUpdatedOn.map { Cover(bookID: id, kind: .audiobook, updatedOn: $0) },
             libraryID: detail.libraryId,
             serverThroughBook: detail.readProgress.map { $0 / 100 },
-            serverLastRead: detail.lastReadTime.flatMap(SharedPositions.date)
+            serverLastRead: detail.lastReadTime.flatMap(SharedPositions.date),
+            // A value a newer Grimmory added costs the status, not the whole Book.
+            readStatus: detail.readStatus.flatMap(ReadingStatus.init(rawValue:))
         )
     }
 

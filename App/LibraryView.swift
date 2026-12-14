@@ -109,6 +109,7 @@ struct LibraryView: View {
                             cover: listCover(for: book),
                             throughBook: shelving.throughBook(book),
                             progressVerb: listProgressVerb(for: book),
+                            shelfState: shelving.shelfState(of: book),
                             download: shelving.download(of: listFiles(of: book)),
                             library: library
                         )
@@ -126,6 +127,7 @@ struct LibraryView: View {
                                     cover: book.ebookCover ?? book.cover,
                                     throughBook: shelving.throughBook(book),
                                     progressVerb: "read",
+                                    shelfState: shelving.shelfState(of: book),
                                     download: shelving.download(of: book.files.filter { $0.format != .audiobook }),
                                     library: library
                                 )
@@ -157,6 +159,7 @@ struct LibraryView: View {
                                     cover: book.audiobookCover ?? book.cover,
                                     throughBook: shelving.throughBook(book),
                                     progressVerb: "played",
+                                    shelfState: shelving.shelfState(of: book),
                                     download: shelving.download(of: book.files.filter { $0.format == .audiobook }),
                                     library: library
                                 )
@@ -379,6 +382,7 @@ struct LibraryView: View {
     private func spine(_ spine: Spine, of book: Book, _ shelving: ShelvingLookup) -> some View {
         BookSpine(
             book: book, spine: spine, throughBook: shelving.throughBook(book),
+            shelfState: shelving.shelfState(of: book),
             download: shelving.download(of: book.files.filter { $0.format != .audiobook }),
             library: library
         )
@@ -389,6 +393,7 @@ struct LibraryView: View {
     private func cassette(_ book: Book, _ shelving: ShelvingLookup) -> some View {
         CassetteCase(
             book: book, throughBook: shelving.throughBook(book),
+            shelfState: shelving.shelfState(of: book),
             download: shelving.download(of: book.files.filter { $0.format == .audiobook })
         )
         .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
@@ -516,6 +521,10 @@ private struct ShelvingLookup {
 
     func throughBook(_ book: Book) -> Double? {
         book.throughBook(including: book.files.flatMap { positions[$0.id] ?? [] })
+    }
+
+    func shelfState(of book: Book) -> ShelfState {
+        book.shelfState
     }
 
     func download(of files: [BookFile]) -> ShelfDownload {
@@ -712,6 +721,8 @@ private struct BookRow: View {
     let cover: Cover?
     let throughBook: Double?
     let progressVerb: String?
+    /// How the Book is doing: a finished row says so instead of how far in it is, and fades.
+    let shelfState: ShelfState
     let download: ShelfDownload
     let library: Library
 
@@ -722,6 +733,7 @@ private struct BookRow: View {
         HStack(alignment: .top, spacing: 12) {
             CoverImage(cover: cover, title: book.title, library: library)
                 .frame(width: 56, height: 84)
+                .saturation(shelfState == .finished ? 0.2 : 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.title)
@@ -741,7 +753,7 @@ private struct BookRow: View {
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     DownloadStateIndicator(download: download)
                 }
-                if let throughBook {
+                if shelfState == .inProgress, let throughBook {
                     HStack(spacing: 8) {
                         ProgressBar(value: throughBook, track: palette.inkSecondary.opacity(0.25))
                         Text(progressText(throughBook))
@@ -751,12 +763,18 @@ private struct BookRow: View {
                             .fixedSize()
                     }
                     .padding(.top, 2)
+                } else if shelfState == .finished {
+                    Text(book.finishedWord)
+                        .font(.footnote)
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .paperCard(radius: 12)
+        .opacity(shelfState == .finished ? 0.6 : 1)
         .accessibilityElement(children: .combine)
     }
 
