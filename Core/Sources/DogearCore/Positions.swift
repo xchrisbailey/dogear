@@ -53,9 +53,13 @@ public actor Positions {
     /// Holds a mark made here until the Server can take it. At most one per Book: a newer mark
     /// replaces the older, since only the latest word on the Book matters.
     ///
+    /// The mark is stamped here rather than by the caller, so it's ordered against `record`: a
+    /// Position saved after it must cancel it, and one saved before must not.
+    ///
     /// A store that can't be written loses the mark, as an Outbox entry it can't remove is lost
     /// with it; the shelf has already shown the mark, and the next refresh shows the Server's.
-    public func queue(_ mark: QueuedMark) async {
+    public func queue(_ status: ReadingStatus, of bookID: Int, seen: ReadingStatus?) async {
+        let mark = QueuedMark(bookID: bookID, status: status, seen: seen, madeAt: clock.now())
         try? await cache.saveMark(mark)
         announceChange()
     }

@@ -51,12 +51,8 @@ public actor Library {
             try await SharedPositions(account: account).mark(status, of: bookID)
         } catch .unreachable {
             guard let book = await cache.book(bookID) else { throw .unreachable }
-            await positions.queue(QueuedMark(
-                bookID: bookID, status: status,
-                // What the Server will hold once the Outbox arrives, which the mark replaces.
-                seen: book.predictedStatus(including: await positions.all()),
-                madeAt: clock.now()
-            ))
+            // What the Server will hold once the Outbox arrives, which the mark replaces.
+            await positions.queue(status, of: bookID, seen: book.predictedStatus(including: await positions.all()))
             return book
         }
         // The mark now stands on the Server, so one queued before it is no longer the later word.

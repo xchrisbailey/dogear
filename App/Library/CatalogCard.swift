@@ -8,6 +8,8 @@ struct CatalogCard: View {
     let library: Library
     /// The formats the reader has started, each with how far in.
     let progress: [FormatProgress]
+    /// Grimmory's Reading status as the card names it, which a mark made here changes.
+    let statusName: String
     /// How the shelf shows the Book, which decides the mark the button offers.
     let shelfState: ShelfState
     /// The Book files that can be opened, one per format.
