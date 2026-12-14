@@ -41,10 +41,11 @@ public actor Positions {
     }
 
     /// Saves where the reader landed on opening a Book file, without adding it to the Outbox:
-    /// it's where they already were, here or elsewhere.
+    /// it's where they already were, here or elsewhere, so it cancels no mark and decides no
+    /// Reading status.
     @discardableResult
     public func recordLanding(_ location: Position.Location, bookFileID: Int) async throws -> Position {
-        let position = Position(bookFileID: bookFileID, location: location, recordedAt: clock.now())
+        let position = Position(bookFileID: bookFileID, location: location, recordedAt: clock.now(), isShared: false)
         try await cache.save(position, outboxBookID: nil)
         announceChange()
         return position
@@ -83,9 +84,10 @@ public actor Positions {
     /// `flushOutbox`, never before: each Position it sends moves the Book's Reading status, which is
     /// what a mark is compared against.
     ///
-    /// A mark goes only if the Server's Reading status still matches the one seen when it was made;
-    /// one it has moved on from is dropped, as is one for a Book that's gone or out of reach, since
-    /// neither can ever be accepted. Anything else stops the flush and keeps the marks for next time.
+    /// A mark waits while its Book still has Positions in the Outbox, and goes only if the Server's
+    /// Reading status still matches the one seen when it was made. A mark it has moved on from is
+    /// dropped, as is one for a Book that's gone or out of reach, since neither can ever be accepted.
+    /// Offline, signed out or rate-limited stops the flush and keeps the rest for next time.
     public func flushMarks(to shared: SharedPositions) async throws(RequestError) -> [QueuedMark] {
         // One flush at a time, so a mark is never sent twice.
         while let flushingMarks { _ = await flushingMarks.value }
@@ -100,6 +102,9 @@ public actor Positions {
         var accepted: [QueuedMark] = []
         for mark in await cache.marks() {
             guard generation == startGeneration else { return .success([]) }
+            // The Positions go first: each save moves the Reading status a mark is compared against,
+            // so the Server has to have the reading before the mark arrives.
+            if await cache.outbox().contains(where: { $0.bookID == mark.bookID }) { continue }
             do throws(RequestError) {
                 let held = try await shared.progress(bookID: mark.bookID)
                 guard generation == startGeneration else { return .success([]) }
@@ -117,8 +122,16 @@ public actor Positions {
                 // The Book is gone or out of the reader's reach, so retrying can never succeed.
                 try? await cache.removeMark(bookID: mark.bookID)
             } catch {
-                // Offline, signed out or rate-limited: the rest would fail the same way.
-                return .failure(error)
+                switch error {
+                case .unreachable, .signedOut, .needsSignIn, .rateLimited:
+                    // The next mark would fail the same way, so they all wait for the next flush.
+                    return .failure(error)
+                default:
+                    // A refusal of this mark (a 4xx such as 400) or a reply Dogear can't read. Either
+                    // is about this mark alone, so the marks after it still go, and it waits for the
+                    // next flush rather than being lost: only a gone Book is dropped, above.
+                    continue
+                }
             }
         }
         return .success(accepted)

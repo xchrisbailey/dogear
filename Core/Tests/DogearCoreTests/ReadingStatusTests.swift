@@ -70,6 +70,42 @@ struct ReadingStatusTests {
         #expect(marked(nil, readingAt: nil).predictedStatus(including: [position(0.4, at: Self.afterTheServerRead)]) == .reading)
     }
 
+    /// The Server acts on saves only, and landing where the reader already was on opening isn't
+    /// one: it neither decides the shelf nor takes it from a mark.
+    @Test func landingOnOpeningDecidesNothing() {
+        let book = marked(.reading, readingAt: nil)
+        let landed = position(0.998, at: Self.afterTheServerRead, isShared: false)
+
+        #expect(book.shelfState(including: [landed]) == .inProgress)
+        #expect(book.shelfState(including: [landed], mark: .read(at: Self.beforeTheServerRead)) == .finished)
+        #expect(book.predictedStatus(including: [landed]) == .reading)
+    }
+
+    /// An EPUB Position without a CFI stays on the device, so the Server works out nothing from it.
+    @Test func anEPUBPositionWithoutACFIDecidesNothing() {
+        let book = marked(.read, readingAt: Self.serverRead)
+        let here = position(0.4, at: Self.afterTheServerRead, cfi: nil)
+
+        #expect(book.shelfState(including: [here]) == .finished)
+        #expect(book.shelfState(including: [here], mark: .unread(at: Self.beforeTheServerRead)) == .finished)
+        #expect(book.predictedStatus(including: [here]) == .read)
+    }
+
+    /// A Position at the Server's own `lastReadTime` is not newer than it, so the Server's Reading
+    /// status stands.
+    @Test func readingAtTheServersOwnTimeLeavesItsStatusStanding() {
+        let book = marked(.reading, readingAt: Self.serverRead)
+
+        #expect(book.shelfState(including: [position(0.998, at: Self.serverRead)]) == .inProgress)
+        #expect(book.shelfState(including: [position(0.998, at: Self.serverRead.addingTimeInterval(1))]) == .finished)
+        #expect(book.predictedStatus(including: [position(0.998, at: Self.serverRead)]) == .reading)
+    }
+
+    /// Only a Book in progress shows how far in it is.
+    @Test func onlyABookInProgressShowsItsProgress() {
+        #expect(ShelfState.allCases.filter(\.showsProgress) == [.inProgress])
+    }
+
     /// The card's Status line follows the mark the shelf follows.
     @Test func aMarkMadeHereIsTheStatusTheCardShows() {
         let book = marked(.reading, readingAt: nil)
@@ -87,11 +123,13 @@ struct ReadingStatusTests {
     static let markMade = serverRead.addingTimeInterval(-50_000)
     static let afterTheServerRead = serverRead.addingTimeInterval(100_000)
 
-    private func position(_ throughBook: Double, at date: Date) -> Position {
+    private func position(
+        _ throughBook: Double, at date: Date, cfi: String? = "epubcfi(/6/8!/4/2/1:0)", isShared: Bool = true
+    ) -> Position {
         Position(
             bookFileID: 4,
-            location: .epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: throughBook, cfi: "epubcfi(/6/8!/4/2/1:0)")),
-            recordedAt: date
+            location: .epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: throughBook, cfi: cfi)),
+            recordedAt: date, isShared: isShared
         )
     }
 
@@ -114,13 +152,19 @@ struct ReadingStatusTests {
         #expect(read.shelfState == .finished)
     }
 
-    /// A Book with nothing to read was listened to.
+    /// A Book with nothing to read was listened to. Elsewhere the place says which it was: a
+    /// cassette and a row under Audiobooks say "Listened", since that's how the Book was finished
+    /// there, and a spine or an ebook row says "Finished".
     @Test func aFinishedBookSaysWhetherItWasReadOrListenedTo() {
-        #expect(book(files: [epub]).finishedWord == "Finished")
-        #expect(book(files: [audiobook]).finishedWord == "Listened")
+        #expect(book(files: [epub]).finishedWord(showing: .all) == "Finished")
+        #expect(book(files: [audiobook]).finishedWord(showing: .all) == "Listened")
         // A Book with both was read as much as listened to.
-        #expect(book(files: [epub, audiobook]).finishedWord == "Finished")
-        #expect(book(files: []).finishedWord == "Finished")
+        #expect(book(files: [epub, audiobook]).finishedWord(showing: .all) == "Finished")
+        #expect(book(files: []).finishedWord(showing: .all) == "Finished")
+        #expect(book(files: [audiobook]).finishedWord(showing: .ebooks) == "Finished")
+        #expect(book(files: [audiobook]).finishedWord(showing: .audiobooks) == "Listened")
+        #expect(book(files: [epub, audiobook]).finishedWord(showing: .audiobooks) == "Listened")
+        #expect(book(files: [epub]).finishedWord(showing: .audiobooks) == "Listened")
     }
 
     private let epub = BookFile(id: 1, format: .epub, isSupported: true)
@@ -230,7 +274,7 @@ struct ReadingStatusTests {
         let book = try #require(try await signedInLibrary(on: server).refresh().first)
         let here = try positions(on: clockAfterTheServer())
 
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/end.xhtml", throughChapter: 1, throughBook: 0.998)), bookFileID: 4, bookID: 4)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/end.xhtml", throughChapter: 1, throughBook: 0.998, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 4, bookID: 4)
 
         #expect(book.shelfState == .inProgress)
         #expect(book.shelfState(including: await here.all()) == .finished)
@@ -244,7 +288,7 @@ struct ReadingStatusTests {
         let book = try #require(try await signedInLibrary(on: server).refresh().first)
         let here = try positions(on: clockAfterTheServer())
 
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.35)), bookFileID: 4, bookID: 4)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.35, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 4, bookID: 4)
 
         #expect(book.shelfState == .finished)
         #expect(book.shelfState(including: await here.all()) == .inProgress)
@@ -259,7 +303,7 @@ struct ReadingStatusTests {
         let book = try #require(try await signedInLibrary(on: server).refresh().first)
         let here = try positions(on: clockAfterTheServer())
 
-        let opened = Position.Location.epub(EPUBLocation(href: "OEBPS/ch01.xhtml", throughChapter: 0, throughBook: throughBook))
+        let opened = Position.Location.epub(EPUBLocation(href: "OEBPS/ch01.xhtml", throughChapter: 0, throughBook: throughBook, cfi: "epubcfi(/6/8!/4/2/1:0)"))
         try await here.record(opened, bookFileID: 4, bookID: 4)
 
         #expect(book.shelfState == .finished)
@@ -274,7 +318,7 @@ struct ReadingStatusTests {
         // 2023: before the web reader's save in Nov 2026.
         let here = try positions(on: TestClock(Date(timeIntervalSince1970: 1_700_000_000)))
 
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/end.xhtml", throughChapter: 1, throughBook: 0.998)), bookFileID: 4, bookID: 4)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/end.xhtml", throughChapter: 1, throughBook: 0.998, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 4, bookID: 4)
 
         #expect(book.shelfState(including: await here.all()) == .inProgress)
     }
@@ -286,7 +330,7 @@ struct ReadingStatusTests {
         let book = try #require(try await signedInLibrary(on: server).refresh().first)
         let here = try positions(on: clockAfterTheServer())
 
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch05.xhtml", throughChapter: 0.4, throughBook: 0.5)), bookFileID: 31, bookID: 21)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch05.xhtml", throughChapter: 0.4, throughBook: 0.5, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 31, bookID: 21)
 
         #expect(book.shelfState == .untouched)
         #expect(book.shelfState(including: await here.all()) == .inProgress)
@@ -307,7 +351,7 @@ struct ReadingStatusTests {
         let listenedEnd = Position.Location.audiobook(AudiobookLocation(trackIndex: 0, milliseconds: 0, throughBook: 0.998))
         try await here.record(listenedEnd, bookFileID: 32, bookID: 21)
         clock.advance(by: 60)
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch05.xhtml", throughChapter: 0.4, throughBook: 0.3)), bookFileID: 31, bookID: 21)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch05.xhtml", throughChapter: 0.4, throughBook: 0.3, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 31, bookID: 21)
 
         #expect(book.shelfState(including: await here.all()) == .inProgress)
 

@@ -225,6 +225,56 @@ struct QueuedMarksTests {
         #expect(await here.queuedMarks().isEmpty)
     }
 
+    /// A mark waits for its Book's Positions, while another Book's mark goes: every save moves the
+    /// Reading status the Server works out, so the mark has to come after them.
+    @Test func aMarkWaitsForItsBooksQueuedPositions() async throws {
+        let server = FakeGrimmory()
+        server.shelve([FakeGrimmory.atomicHabits, FakeGrimmory.flatland])
+        let here = try positions()
+        let library = try await signedInLibrary(on: server, positions: here)
+        _ = try await library.refresh()
+        server.setKind(.unreachable)
+        try await here.record(epub(0.4), bookFileID: 4, bookID: 4)
+        _ = try await library.mark(.read, of: 4)
+        _ = try await library.mark(.read, of: 9)
+        server.setKind(.grimmory)
+        server.clearRequests()
+
+        // The marks alone, with the first Book's Position still in the Outbox.
+        try await library.flushMarks(to: shared(on: server))
+
+        #expect(puts(server, to: "/api/v1/app/books/4/status").isEmpty)
+        #expect(puts(server, to: "/api/v1/app/books/9/status").count == 1)
+        #expect(await here.queuedMarks().map(\.bookID) == [4])
+
+        try await here.flushOutbox(to: shared(on: server))
+        try await library.flushMarks(to: shared(on: server))
+
+        #expect(puts(server, to: "/api/v1/app/books/4/status").count == 1)
+        #expect(await here.queuedMarks().isEmpty)
+    }
+
+    /// A mark the Server refuses itself doesn't hold up the rest: the answer is about that mark, so
+    /// it waits for the next flush and the later ones still go.
+    @Test func aMarkTheServerRefusesWaitsWithoutHoldingUpTheRest() async throws {
+        let server = FakeGrimmory()
+        server.shelve([FakeGrimmory.atomicHabits, FakeGrimmory.flatland])
+        let here = try positions()
+        let library = try await signedInLibrary(on: server, positions: here)
+        _ = try await library.refresh()
+        server.setKind(.unreachable)
+        _ = try await library.mark(.read, of: 4)
+        _ = try await library.mark(.read, of: 9)
+        server.setKind(.grimmory)
+        server.clearRequests()
+        server.answer("PUT", "/api/v1/app/books/4/status", with: .response(status: 400, body: Data()))
+
+        try await library.flushMarks(to: shared(on: server))
+
+        #expect(puts(server, to: "/api/v1/app/books/9/status").count == 1)
+        #expect(await here.queuedMarks().map(\.bookID) == [4])
+    }
+
     /// An unreachable Server keeps the marks for the next flush, as it keeps the Outbox.
     @Test func anUnreachableServerKeepsTheMarks() async throws {
         let server = FakeGrimmory()
@@ -301,6 +351,8 @@ struct QueuedMarksTests {
         try await here.recordLanding(epub(0.4), bookFileID: 4)
 
         #expect(await here.queuedMarks().map(\.bookID) == [4])
+        let book = try #require(try await library.cachedBooks().first)
+        #expect(book.shelfState(including: await here.all(), mark: await here.queuedMark(bookID: 4)) == .finished)
     }
 
     // MARK: Marking online
