@@ -97,6 +97,26 @@ struct QueuedMarksTests {
         #expect(await relaunched.queuedMarks().isEmpty)
     }
 
+    /// A refresh rebuilds each cached Book, which starts its mark over; the queued mark is held
+    /// outside the cache, so the shelf keeps following it until the Server takes it.
+    @Test func aQueuedMarkSurvivesARefresh() async throws {
+        let server = FakeGrimmory()
+        server.shelve([FakeGrimmory.atomicHabits])
+        let here = try positions()
+        let library = try await signedInLibrary(on: server, positions: here)
+        _ = try await library.refresh()
+        server.setKind(.unreachable)
+        _ = try await library.mark(.read, of: 4)
+        server.setKind(.grimmory)
+
+        let refreshed = try #require(try await library.refresh().first)
+
+        #expect(refreshed.readStatus == .reading)
+        #expect(refreshed.markedAt == nil)
+        let queued = try #require(await here.queuedMark(bookID: 4))
+        #expect(refreshed.shelfState(including: [], mark: queued) == .finished)
+    }
+
     /// Signing out drops the marks with the Outbox, and nothing a flush was sending lands after.
     @Test func signingOutClearsQueuedMarks() async throws {
         let server = FakeGrimmory()

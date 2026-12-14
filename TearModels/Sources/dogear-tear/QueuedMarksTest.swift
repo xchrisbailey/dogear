@@ -8,8 +8,10 @@ struct QueuedMarksState: Sendable, Codable {
     var recorded: [String: [Int]] = [:]
     /// The newest reading recorded on this device, by Book file.
     var newestRecorded: [String: Int] = [:]
-    /// The Reading status each Book's cached copy should show, from what the Server accepted.
-    var shown: [String: String] = [:]
+    /// The Reading statuses the device has written into each Book's cached copy, by Book. The
+    /// replies arrive in the step's action order, which needn't be the order the cache was written,
+    /// so the cache's status is checked against what was written rather than against one reply.
+    var written: [String: Set<String>] = [:]
     /// A web read overlapped a flush at some point, so a push may race it.
     var webReadRacedFlush = false
     var signedOut = false
@@ -86,11 +88,11 @@ struct QueuedMarksTest: TearTest {
         case "mark":
             // A mark the Server took, or a Book whose status it changed, is what the cache shows.
             if let file = reply.file, let status = reply.status {
-                w.state.shown[String(Books.bookID(file: file))] = status
+                w.state.written[String(Books.bookID(file: file)), default: []].insert(status)
             }
         case "flush":
             for accepted in reply.accepted ?? [] {
-                w.state.shown[String(accepted.book)] = accepted.status
+                w.state.written[String(accepted.book), default: []].insert(accepted.status)
             }
         default:
             break
@@ -124,14 +126,19 @@ struct QueuedMarksTest: TearTest {
             }
         }
 
-        // A mark the Server accepted, or a mark made online, is what the cached Book shows, which is
-        // what the shelf, its filter and the catalog card read.
+        // A mark the Server accepted, or one made online, is what the cached Book shows, which is
+        // what the shelf, its filter and the catalog card read. No write is lost, and the cache
+        // never shows a status the Server didn't confirm.
         if !w.state.signedOut {
-            let cached = Dictionary(seen.cached.map { (String($0.book), $0.status) }, uniquingKeysWith: { a, _ in a })
-            for (book, expected) in w.state.shown {
+            let cached = Dictionary(
+                seen.cached.compactMap { entry in entry.status.map { (String(entry.book), $0) } },
+                uniquingKeysWith: { a, _ in a }
+            )
+            for (book, written) in w.state.written {
+                let shown = cached[book]
                 try assert(
-                    cached[book] == expected, "accepted-mark-shown",
-                    "Book \(book): the cache shows \(cached[book] ?? "none"), but the Server took \(expected)"
+                    shown.map({ written.contains($0) }) ?? false, "accepted-mark-shown",
+                    "Book \(book): the cache shows \(shown ?? "no status"), but the device wrote \(written.sorted())"
                 )
             }
         }
