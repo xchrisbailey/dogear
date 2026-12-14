@@ -23,6 +23,22 @@ public enum ReadingStatus: String, Codable, Sendable, CaseIterable, Hashable {
     }
 }
 
+/// What marking a Book does, as the catalog card's button and the shelf's VoiceOver action put it:
+/// set it finished, say listened for a Book with nothing to read, or set it back to unread.
+public enum ReadingMark: Sendable, Hashable, CaseIterable {
+    case finished
+    case listened
+    case unread
+
+    /// The Reading status the mark sets.
+    public var status: ReadingStatus {
+        switch self {
+        case .finished, .listened: .read
+        case .unread: .unread
+        }
+    }
+}
+
 /// How the Library groups a Book on the shelf: finished Books recede, Books in progress carry the
 /// ribbon and progress bar, and untouched Books stay plain.
 public enum ShelfState: Sendable, Hashable, CaseIterable {
@@ -65,6 +81,14 @@ extension Book {
               let predicted = ShelfState(throughBook: local.location.throughBook)
         else { return shelfState }
         return predicted
+    }
+
+    /// The mark the catalog card and the shelf's VoiceOver action offer for the Book, as the shelf
+    /// shows it: an untouched Book is marked finished (or listened, with nothing to read), and one
+    /// finished or in progress is marked unread, the same button undoing it.
+    public func mark(showing shelfState: ShelfState) -> ReadingMark {
+        guard shelfState == .untouched else { return .unread }
+        return finishedWord == "Listened" ? .listened : .finished
     }
 
     /// How a finished Book is said: "Listened" only when it has nothing to read.

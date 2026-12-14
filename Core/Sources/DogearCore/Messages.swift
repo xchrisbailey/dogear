@@ -103,6 +103,17 @@ extension ReadingStatus {
     }
 }
 
+extension ReadingMark {
+    /// The catalog card's button and the shelf's VoiceOver action.
+    public var name: String {
+        switch self {
+        case .finished: "Mark as Finished"
+        case .listened: "Mark as Listened"
+        case .unread: "Mark as Unread"
+        }
+    }
+}
+
 extension FormatProgress.Kind {
     /// What the catalog card calls the line.
     public var name: String {
