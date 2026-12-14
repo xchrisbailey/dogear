@@ -260,6 +260,7 @@ struct LibraryView: View {
             }
             Segments(selection: $kind, choices: BookKind.allCases.map { (name: $0.name, value: $0) })
         }
+        .animation(.snappy(duration: 0.15), value: filter)
     }
 
     private func choose(_ chosen: LibraryFilter) {
@@ -680,9 +681,10 @@ private struct SearchField: View {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(filter == .all ? palette.inkSecondary : palette.onAccent)
-                .frame(width: 42, height: 42)
+                .frame(width: 32, height: 32)
                 .background { if filter != .all { Circle().fill(palette.accent) } }
-                .contentShape(.circle)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
         }
         .accessibilityLabel("Filter")
         .accessibilityValue(filter.name)
