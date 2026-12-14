@@ -125,4 +125,111 @@ struct ReadingStatusTests {
         #expect(decoded == book)
         #expect(decoded.readStatus == nil)
     }
+
+    // MARK: Reading the Server hasn't seen yet
+
+    /// A Positions store of its own, so each test records without meeting another's.
+    private func positions(on clock: TestClock) throws -> Positions {
+        let url = storeURL.deletingLastPathComponent().appending(path: "Positions-\(UUID().uuidString).store")
+        return Positions(store: try PositionStore(url: url), clock: clock)
+    }
+
+    /// 2027: after every Shared position the fake Server holds.
+    private func clockAfterTheServer() -> TestClock { TestClock(Date(timeIntervalSince1970: 1_800_000_000)) }
+
+    /// The Server has seen this much and calls it Reading; reading past the end here finishes the
+    /// Book on the shelf at once, as the Server would once the Outbox arrives.
+    @Test func aBookFinishedHereSinceTheServerLastSawItRecedesAtOnce() async throws {
+        let server = FakeGrimmory()
+        server.shelve([FakeGrimmory.atomicHabits])
+        let book = try #require(try await signedInLibrary(on: server).refresh().first)
+        let here = try positions(on: clockAfterTheServer())
+
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/end.xhtml", throughChapter: 1, throughBook: 0.998)), bookFileID: 4, bookID: 4)
+
+        #expect(book.shelfState == .inProgress)
+        #expect(book.shelfState(including: await here.all()) == .finished)
+    }
+
+    /// The next save from any client undoes a hand-set status, so reading on here brings the
+    /// ribbon back before the Server knows.
+    @Test func aBookReadOnHereSinceTheServerMarkedItFinishedIsInProgressAgain() async throws {
+        let server = FakeGrimmory()
+        server.shelve([shelving("\"READ\"")])
+        let book = try #require(try await signedInLibrary(on: server).refresh().first)
+        let here = try positions(on: clockAfterTheServer())
+
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.35)), bookFileID: 4, bookID: 4)
+
+        #expect(book.shelfState == .finished)
+        #expect(book.shelfState(including: await here.all()) == .inProgress)
+    }
+
+    /// Grimmory starts a Book at more than 0.1 %, so at or below it nothing has changed and the
+    /// Server's status stands.
+    @Test(arguments: [0.0, 0.001])
+    func aBookBarelyOpenedHereLeavesTheServersStatusStanding(throughBook: Double) async throws {
+        let server = FakeGrimmory()
+        server.shelve([shelving("\"READ\"")])
+        let book = try #require(try await signedInLibrary(on: server).refresh().first)
+        let here = try positions(on: clockAfterTheServer())
+
+        let opened = Position.Location.epub(EPUBLocation(href: "OEBPS/ch01.xhtml", throughChapter: 0, throughBook: throughBook))
+        try await here.record(opened, bookFileID: 4, bookID: 4)
+
+        #expect(book.shelfState == .finished)
+        #expect(book.shelfState(including: await here.all()) == .finished)
+    }
+
+    /// The web reader's save is the later reading, so it decides for the shelf.
+    @Test func whenTheServerHasReadMoreRecentlyItsStatusStands() async throws {
+        let server = FakeGrimmory()
+        server.shelve([FakeGrimmory.atomicHabits])
+        let book = try #require(try await signedInLibrary(on: server).refresh().first)
+        // 2023: before the web reader's save in Nov 2026.
+        let here = try positions(on: TestClock(Date(timeIntervalSince1970: 1_700_000_000)))
+
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/end.xhtml", throughChapter: 1, throughBook: 0.998)), bookFileID: 4, bookID: 4)
+
+        #expect(book.shelfState(including: await here.all()) == .inProgress)
+    }
+
+    /// No progress row on the Server means no reading to prefer, so what's here decides.
+    @Test func aBookTheServerHasNeverReadTakesItsStatusFromHere() async throws {
+        let server = FakeGrimmory()
+        server.shelve([FakeGrimmory.mobyDick])
+        let book = try #require(try await signedInLibrary(on: server).refresh().first)
+        let here = try positions(on: clockAfterTheServer())
+
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch05.xhtml", throughChapter: 0.4, throughBook: 0.5)), bookFileID: 31, bookID: 21)
+
+        #expect(book.shelfState == .untouched)
+        #expect(book.shelfState(including: await here.all()) == .inProgress)
+    }
+
+    /// A Book's status is per Book, so the newest Position across all its files decides, not the
+    /// newest in the format it was opened in.
+    @Test func theMostRecentlyReadFileOfABookDecidesItsShelfState() async throws {
+        var mobyDick = FakeGrimmory.mobyDick
+        mobyDick.replacing = ["\"isPhysical\": false": "\"isPhysical\": false, \"readStatus\": \"READING\", \"lastReadTime\": \"2026-11-19T15:34:09Z\""]
+        let server = FakeGrimmory()
+        server.shelve([mobyDick])
+        let book = try #require(try await signedInLibrary(on: server).refresh().first)
+        let clock = clockAfterTheServer()
+        let here = try positions(on: clock)
+
+        // Listened to the end, then read partway on.
+        let listenedEnd = Position.Location.audiobook(AudiobookLocation(trackIndex: 0, milliseconds: 0, throughBook: 0.998))
+        try await here.record(listenedEnd, bookFileID: 32, bookID: 21)
+        clock.advance(by: 60)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch05.xhtml", throughChapter: 0.4, throughBook: 0.3)), bookFileID: 31, bookID: 21)
+
+        #expect(book.shelfState(including: await here.all()) == .inProgress)
+
+        // Back to the audiobook's end: the Book's newest Position is finished again.
+        clock.advance(by: 60)
+        try await here.record(Position.Location.audiobook(AudiobookLocation(trackIndex: 3, milliseconds: 1_000, throughBook: 0.999)), bookFileID: 32, bookID: 21)
+
+        #expect(book.shelfState(including: await here.all()) == .finished)
+    }
 }

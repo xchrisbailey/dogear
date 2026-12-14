@@ -568,11 +568,15 @@ private struct ShelvingLookup {
     }
 
     func throughBook(_ book: Book) -> Double? {
-        book.throughBook(including: book.files.flatMap { positions[$0.id] ?? [] })
+        book.throughBook(including: positions(of: book))
     }
 
     func shelfState(of book: Book) -> ShelfState {
-        book.shelfState
+        book.shelfState(including: positions(of: book))
+    }
+
+    private func positions(of book: Book) -> [Position] {
+        book.files.flatMap { positions[$0.id] ?? [] }
     }
 
     func download(of files: [BookFile]) -> ShelfDownload {

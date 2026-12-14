@@ -114,6 +114,6 @@ struct ServerContinueRows: Codable, Sendable {
     /// Grimmory lists a Book once it's more than 0.1 % in and until it's 99.5 % through.
     private static func isStartedButUnfinished(_ position: Position) -> Bool {
         let throughBook = position.location.throughBook
-        return throughBook > 0.001 && throughBook < 0.995
+        return throughBook > ShelfState.startedThroughBook && throughBook < ShelfState.finishedThroughBook
     }
 }
