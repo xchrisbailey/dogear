@@ -23,7 +23,9 @@ struct LibraryView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.palette) private var palette
     @AppStorage(AppearancePreferences.libraryKey) private var storedLibrary: String?
+    @AppStorage(AppearancePreferences.libraryFilterKey) private var storedFilter: String?
     @State private var downloadProblem: String?
+    @State private var markProblem: String?
     @State private var coverColors = CoverColors()
     /// The scroll view's width, which decides how many spines and cases a shelf holds.
     @State private var width: CGFloat = 0
@@ -37,13 +39,15 @@ struct LibraryView: View {
 
     private var query: Query { Query(scope: scope, search: search, kind: kind) }
 
+    private var filter: LibraryFilter { LibraryFilter(stored: storedFilter) }
+
     /// Books with an ebook file stand on the shelves; an unsupported one still has its place.
-    private var ebooks: [Book] {
+    private func ebooks(in books: [Book]) -> [Book] {
         kind == .audiobooks ? [] : books.filter { $0.files.contains { $0.format != .audiobook } }
     }
 
     /// Books with an audiobook file sit in cassette cases. A Book with both is in both.
-    private var audiobooks: [Book] {
+    private func audiobooks(in books: [Book]) -> [Book] {
         kind == .ebooks ? [] : books.filter { $0.files.contains { $0.format == .audiobook } }
     }
 
@@ -56,10 +60,15 @@ struct LibraryView: View {
     private var showsSimpleList: Bool { LibraryAppearance(stored: storedLibrary) == .list }
 
     var body: some View {
-        let shelved = ebooks
-        let racked = audiobooks
-        // Looked up per Book file below, so each spine doesn't search every Position and Download.
-        let shelving = ShelvingLookup(positions: model.recordedPositions, downloads: model.downloadList)
+        // Looked up per Book below, so each spine doesn't search every Position and Download.
+        let shelving = ShelvingLookup(
+            positions: model.recordedPositions, marks: model.queuedMarks, downloads: model.downloadList
+        )
+        // Filtered as the shelves are drawn, not when the cache is read, because a Position
+        // recorded here, or a mark made here, moves a Book between groups before the Server hears.
+        let shown = books.filter { filter.includes($0, shelfState: shelving.shelfState(of: $0)) }
+        let shelved = ebooks(in: shown)
+        let racked = audiobooks(in: shown)
         let continuing = showsContinueRows ? model.continueRows.entries(showing: kind) : []
         let headed = !shelved.isEmpty && !racked.isEmpty
         ScrollView {
@@ -82,7 +91,7 @@ struct LibraryView: View {
                     .padding(.horizontal, Self.inset)
                     .padding(.bottom, 16)
                 }
-                if !books.isEmpty {
+                if !shown.isEmpty {
                     TipView(CatalogCardTip())
                         .tipBackground(palette.raised)
                         .tint(palette.paperAction)
@@ -91,7 +100,7 @@ struct LibraryView: View {
                         .padding(.horizontal, Self.inset)
                         .padding(.bottom, 16)
                 }
-                if hasLoaded, books.isEmpty, problem == nil {
+                if hasLoaded, shown.isEmpty, problem == nil {
                     emptyState
                         .padding(.horizontal, Self.inset)
                         .padding(.vertical, 24)
@@ -103,16 +112,18 @@ struct LibraryView: View {
                     continueShelf(continuing, onShelf: !showsSimpleList)
                 }
                 if showsSimpleList {
-                    ForEach(books) { book in
+                    ForEach(shown) { book in
                         BookRow(
                             book: book,
                             cover: listCover(for: book),
                             throughBook: shelving.throughBook(book),
                             progressVerb: listProgressVerb(for: book),
+                            shelfState: shelving.shelfState(of: book),
+                            finishedWord: book.finishedWord(showing: kind),
                             download: shelving.download(of: listFiles(of: book)),
                             library: library
                         )
-                        .shelved(open: openAction(book, showing: kind)) { pull(book) }
+                        .shelved(open: openAction(book, showing: kind), marks: marking(book, shelving)) { pull(book) }
                         .padding(.horizontal, Self.inset)
                         .padding(.bottom, 10)
                     }
@@ -126,11 +137,13 @@ struct LibraryView: View {
                                     cover: book.ebookCover ?? book.cover,
                                     throughBook: shelving.throughBook(book),
                                     progressVerb: "read",
+                                    shelfState: shelving.shelfState(of: book),
+                                    finishedWord: book.finishedWord(showing: .ebooks),
                                     download: shelving.download(of: book.files.filter { $0.format != .audiobook }),
                                     library: library
                                 )
                                 .padding(.bottom, 8)
-                                .shelved(open: openAction(book, showing: .ebooks)) { pull(book) }
+                                .shelved(open: openAction(book, showing: .ebooks), marks: marking(book, shelving)) { pull(book) }
                                 .shelfRow()
                             }
                         } else {
@@ -157,11 +170,13 @@ struct LibraryView: View {
                                     cover: book.audiobookCover ?? book.cover,
                                     throughBook: shelving.throughBook(book),
                                     progressVerb: "played",
+                                    shelfState: shelving.shelfState(of: book),
+                                    finishedWord: book.finishedWord(showing: .audiobooks),
                                     download: shelving.download(of: book.files.filter { $0.format == .audiobook }),
                                     library: library
                                 )
                                 .padding(.bottom, 8)
-                                .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
+                                .shelved(open: openAction(book, showing: .audiobooks), marks: marking(book, shelving)) { pull(book) }
                                 .shelfRow()
                             }
                         } else {
@@ -194,14 +209,22 @@ struct LibraryView: View {
         } message: {
             Text(downloadProblem ?? "")
         }
+        .alert("Couldn't mark", isPresented: Binding { markProblem != nil } set: { if !$0 { markProblem = nil } }) {
+            Button("OK") {}
+        } message: {
+            Text(markProblem ?? "")
+        }
         // Over the shelves and not in a sheet, so a reader can open straight from the card.
         .overlay {
             if let pulled {
                 CatalogCard(
                     book: pulled, library: library,
-                    throughBook: pulled.throughBook(including: model.recordedPositions),
+                    progress: pulled.formatProgress(including: model.recordedPositions),
+                    statusName: shelving.statusName(of: pulled),
+                    shelfState: shelving.shelfState(of: pulled),
                     openable: pulled.openableFiles(),
                     downloadProblem: $downloadProblem,
+                    mark: { action in Task { await mark(action, of: pulled) } },
                     open: { file in
                         self.pulled = nil
                         Task { await open(file, of: pulled) }
@@ -233,6 +256,8 @@ struct LibraryView: View {
             guard hasLoaded else { return }
             await showCached()
         }
+        // A mark sent for us since the last refresh changes the cached Book the card and shelf read.
+        .onChange(of: model.queuedMarks) { Task { await showCached() } }
     }
 
     /// The scope's name, one search field and the format filter, scrolling with the shelves.
@@ -244,9 +269,38 @@ struct LibraryView: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            SearchField(text: $search)
+            SearchField(text: $search, filter: filter, choose: choose)
+            if filter != .all {
+                filterTag
+            }
             Segments(selection: $kind, choices: BookKind.allCases.map { (name: $0.name, value: $0) })
         }
+        .animation(.snappy(duration: 0.15), value: filter)
+    }
+
+    private func choose(_ chosen: LibraryFilter) {
+        // Nothing saved for All, so the Library reads like one that never chose.
+        storedFilter = chosen == .all ? nil : chosen.rawValue
+    }
+
+    /// Names the filter and takes it off, so a filtered Library never looks like a lost one.
+    private var filterTag: some View {
+        Button { choose(.all) } label: {
+            HStack(spacing: 6) {
+                Text(filter.name)
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.onAccent)
+            .padding(.horizontal, 12)
+            .background(palette.accent, in: .capsule)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Filter: \(filter.name)")
+        .accessibilityHint("Removes the filter")
     }
 
     /// Where the Books end and the Audiobooks begin. The objects say which is which, so the
@@ -260,15 +314,38 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var emptyState: some View {
-        if !search.trimmingCharacters(in: .whitespaces).isEmpty {
+        let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
+        if searching, filter.hidesSearchResults(from: books.count) {
+            // The search found Books the filter hides: say which, with a way out of each.
+            ContentUnavailableView {
+                Label("No Results for “\(search)”", systemImage: "magnifyingglass")
+            } description: {
+                Text("The \(filter.name) filter hides them.")
+            } actions: {
+                Button("Show All") { choose(.all) }
+                Button("Clear Search") { search = "" }
+            }
+        } else if searching {
             // The query and filters stay above, with a way out.
             VStack(spacing: 12) {
                 ContentUnavailableView.search(text: search)
                 Button("Clear Search") { search = "" }
                     .buttonStyle(OutlinedActionStyle(fillsWidth: false))
             }
+        } else if filter != .all, !books.isEmpty {
+            // There are Books, just not under this filter: say which, and offer the way out.
+            VStack(spacing: 12) {
+                ContentUnavailableView(
+                    filter.emptyTitle(showing: kind),
+                    systemImage: "line.3.horizontal.decrease.circle"
+                )
+                Button("Show All") { choose(.all) }
+                    .buttonStyle(OutlinedActionStyle(fillsWidth: false))
+            }
         } else if scope != .everything || kind != .all {
-            ContentUnavailableView(kind == .audiobooks ? "No audiobooks here" : kind == .ebooks ? "No Books here" : "Nothing here", systemImage: "books.vertical")
+            ContentUnavailableView(
+                LibraryFilter.all.emptyTitle(showing: kind), systemImage: "books.vertical"
+            )
         } else if !canSync {
             // Nothing cached and no Server to ask, which isn't the same as an empty library.
             ContentUnavailableView(
@@ -286,11 +363,14 @@ struct LibraryView: View {
         // A library or shelf removed on the Server can't stay selected.
         if !navigation.contains(scope) { scope = .everything }
         books = await library.books(in: scope, matching: search, showing: kind)
+        // The card shows a Book taken off the shelf, which a flush since may have changed.
+        if let shown = pulled, let fresh = books.first(where: { $0.id == shown.id }) { pulled = fresh }
     }
 
-    /// Only on the whole library, where they're a way back in rather than part of a search.
+    /// Only on the whole library, where they're a way back in rather than part of a search, and
+    /// only while the filter wants Books the reader hasn't finished.
     private var showsContinueRows: Bool {
-        scope == .everything && search.trimmingCharacters(in: .whitespaces).isEmpty
+        filter.showsContinueRows && scope == .everything && search.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// The Book files the reader was last in, most recent first: one card in view, the rest a
@@ -379,19 +459,21 @@ struct LibraryView: View {
     private func spine(_ spine: Spine, of book: Book, _ shelving: ShelvingLookup) -> some View {
         BookSpine(
             book: book, spine: spine, throughBook: shelving.throughBook(book),
+            shelfState: shelving.shelfState(of: book),
             download: shelving.download(of: book.files.filter { $0.format != .audiobook }),
             library: library
         )
         // Reaching into the gap beside it, so a tap between two spines still lands on one.
-        .shelved(open: openAction(book, showing: .ebooks), reach: Self.spineGap / 2) { pull(book) }
+        .shelved(open: openAction(book, showing: .ebooks), reach: Self.spineGap / 2, marks: marking(book, shelving)) { pull(book) }
     }
 
     private func cassette(_ book: Book, _ shelving: ShelvingLookup) -> some View {
         CassetteCase(
             book: book, throughBook: shelving.throughBook(book),
+            shelfState: shelving.shelfState(of: book),
             download: shelving.download(of: book.files.filter { $0.format == .audiobook })
         )
-        .shelved(open: openAction(book, showing: .audiobooks)) { pull(book) }
+        .shelved(open: openAction(book, showing: .audiobooks), marks: marking(book, shelving)) { pull(book) }
     }
 
     /// A spine wide enough that its longest word fits across it at the standard type size, up
@@ -435,6 +517,26 @@ struct LibraryView: View {
     private struct CaseRow {
         let id: CaseRowID
         let books: [Book]
+    }
+
+    /// Marks the Book finished or unread. Core sends it, or holds it on the device when the Server
+    /// is unreachable, and shows it on the shelf, in the filter and on the card either way.
+    private func mark(_ action: ReadingMark, of book: Book) async {
+        do {
+            let marked = try await library.mark(action.status, of: book.id)
+            await showCached()
+            await model.showReading()
+            if let marked, pulled?.id == marked.id { pulled = marked }
+        } catch {
+            markProblem = error.markDescription
+        }
+    }
+
+    /// The marks the shelf offers the Book, as the catalog card does.
+    private func marking(_ book: Book, _ shelving: ShelvingLookup) -> [OfferedMark] {
+        book.marks(showing: shelving.shelfState(of: book)).map { action in
+            OfferedMark(mark: action) { Task { await mark(action, of: book) } }
+        }
     }
 
     /// Takes the Book off the shelf to show its catalog card.
@@ -481,7 +583,7 @@ struct LibraryView: View {
             problem = error
         }
         await showCached()
-        await model.showContinueRows()
+        await model.showReading()
         hasLoaded = true
     }
 
@@ -492,8 +594,8 @@ struct LibraryView: View {
     }
 }
 
-/// Positions and Downloads by Book file, built once per update of the shelves. A large library
-/// otherwise searched every Position and Download for every spine on each progress tick.
+/// Positions, queued marks and Downloads by Book, built once per update of the shelves. A large
+/// library otherwise searched every Position and Download for every spine on each progress tick.
 /// Which shelf of ebooks this is, by its first spine. Not a plain `Int`, so it never equals a
 /// Book's id in the same lazy stack.
 private struct ShelfID: Hashable {
@@ -506,16 +608,31 @@ private extension Range<Int> {
 
 private struct ShelvingLookup {
     private let positions: [Int: [Position]]
+    private let marks: [Int: QueuedMark]
     private let downloads: [Int: Download.State]
 
-    init(positions: [Position], downloads: DownloadList) {
+    init(positions: [Position], marks: [Int: QueuedMark], downloads: DownloadList) {
         self.positions = Dictionary(grouping: positions, by: \.bookFileID)
+        self.marks = marks
         // The first for each Book file, as `DownloadList.download(bookFileID:)` finds.
         self.downloads = Dictionary(downloads.downloads.map { ($0.bookFileID, $0.state) }, uniquingKeysWith: { first, _ in first })
     }
 
     func throughBook(_ book: Book) -> Double? {
-        book.throughBook(including: book.files.flatMap { positions[$0.id] ?? [] })
+        book.throughBook(including: positions(of: book))
+    }
+
+    func shelfState(of book: Book) -> ShelfState {
+        book.shelfState(including: positions(of: book), mark: marks[book.id])
+    }
+
+    /// The Book's Reading status as the card names it, which follows a mark made here.
+    func statusName(of book: Book) -> String {
+        book.readingStatusName(showing: marks[book.id], including: positions(of: book))
+    }
+
+    private func positions(of book: Book) -> [Position] {
+        book.files.flatMap { positions[$0.id] ?? [] }
     }
 
     func download(of files: [BookFile]) -> ShelfDownload {
@@ -562,9 +679,11 @@ private struct ShelfRow: ViewModifier {
     }
 }
 
-/// The Library's one search field, on paper.
+/// The Library's one search field, on paper, with the Reading status filter at its end.
 private struct SearchField: View {
     @Binding var text: String
+    let filter: LibraryFilter
+    let choose: (LibraryFilter) -> Void
 
     @Environment(\.palette) private var palette
 
@@ -587,15 +706,44 @@ private struct SearchField: View {
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
+            filterMenu
         }
         .font(.body)
         .padding(.leading, 12)
-        .padding(.trailing, text.isEmpty ? 12 : 0)
+        .padding(.trailing, 2)
         .frame(minHeight: 44)
         .background(palette.raised, in: .rect(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.boundary, lineWidth: 1) }
         .environment(\.colorScheme, .light)
         .tint(palette.paperAction)
+    }
+
+    /// The Reading status filter, filled while it hides anything.
+    private var filterMenu: some View {
+        Menu {
+            ForEach(LibraryFilter.allCases, id: \.self) { option in
+                Button {
+                    choose(option)
+                } label: {
+                    if option == filter {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(filter == .all ? palette.inkSecondary : palette.onAccent)
+                .frame(width: 32, height: 32)
+                .background { if filter != .all { Circle().fill(palette.accent) } }
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel("Filter")
+        .accessibilityValue(filter.name)
+        .accessibilityHint("Shows finished, unread or in-progress Books only")
     }
 }
 
@@ -712,6 +860,10 @@ private struct BookRow: View {
     let cover: Cover?
     let throughBook: Double?
     let progressVerb: String?
+    /// How the Book is doing: a finished row fades and says so instead of how far in it is.
+    let shelfState: ShelfState
+    /// What a finished row says, as the place it's listed says it: "Listened" under Audiobooks.
+    let finishedWord: String
     let download: ShelfDownload
     let library: Library
 
@@ -722,6 +874,7 @@ private struct BookRow: View {
         HStack(alignment: .top, spacing: 12) {
             CoverImage(cover: cover, title: book.title, library: library)
                 .frame(width: 56, height: 84)
+                .saturation(shelfState == .finished ? 0.2 : 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.title)
@@ -741,7 +894,7 @@ private struct BookRow: View {
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     DownloadStateIndicator(download: download)
                 }
-                if let throughBook {
+                if shelfState.showsProgress, let throughBook {
                     HStack(spacing: 8) {
                         ProgressBar(value: throughBook, track: palette.inkSecondary.opacity(0.25))
                         Text(progressText(throughBook))
@@ -751,12 +904,18 @@ private struct BookRow: View {
                             .fixedSize()
                     }
                     .padding(.top, 2)
+                } else if shelfState == .finished {
+                    Text(finishedWord)
+                        .font(.footnote)
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .paperCard(radius: 12)
+        .opacity(shelfState == .finished ? 0.6 : 1)
         .accessibilityElement(children: .combine)
     }
 
@@ -801,15 +960,19 @@ private struct DownloadStateIndicator: View {
 
 private extension View {
     /// A Book on a shelf or in the rack: a tap opens it, a long press pulls it out to show its
-    /// catalog card. Without `open`, a tap pulls it out too. `reach` widens where a tap lands.
-    func shelved(open: (() -> Void)?, reach: CGFloat = 0, pull: @escaping () -> Void) -> some View {
-        modifier(Shelved(open: open, reach: reach, pull: pull))
+    /// catalog card. Without `open`, a tap pulls it out too. `reach` widens where a tap lands,
+    /// and `marks` are the card's marks offered as VoiceOver actions.
+    func shelved(
+        open: (() -> Void)?, reach: CGFloat = 0, marks: [OfferedMark] = [], pull: @escaping () -> Void
+    ) -> some View {
+        modifier(Shelved(open: open, reach: reach, marks: marks, pull: pull))
     }
 }
 
 private struct Shelved: ViewModifier {
     let open: (() -> Void)?
     let reach: CGFloat
+    let marks: [OfferedMark]
     let pull: () -> Void
 
     @State private var isPressed = false
@@ -824,6 +987,11 @@ private struct Shelved: ViewModifier {
             .padding(.horizontal, -reach)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: "Show Details", pull)
+            .accessibilityActions {
+                ForEach(marks) { offered in
+                    Button(offered.mark.name, action: offered.perform)
+                }
+            }
     }
 }
 

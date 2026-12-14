@@ -76,10 +76,23 @@ Source: Grimmory v3.5.0 (`git clone --branch v3.5.0 https://github.com/grimmory-
 - `READING` is set when a save's percent > 0.1, `READ` at ≥ 99.5 (`ReadingProgressService.calculateReadStatus`), so a 0 % Position doesn't appear.
 
 ### `GET /api/v1/app/books/{bookId}`
-- `AppBookDetail`: summary fields + metadata, `fileTypes[]`, `files[AppBookFile]`, and the same per-format progress objects as the progress read (`book-detail-*.json`).
+- `AppBookDetail`: summary fields + metadata, `fileTypes[]`, `files[AppBookFile]`, and the same per-format progress objects as the progress read (`book-detail-*.json`). Dogear keeps the newer of `epubProgress` and `pdfProgress` as the Book's ebook progress, which the catalog card's Read line shares with the audiobook's Listened one.
 - `AppBookFile {id, bookId, fileName, book, folderBased, bookType, archiveType, fileSizeKb, extension, addedOn, primary}`. `book:false` = supplementary file, ignore. `extension` is absent for folder audiobooks.
 - Unsupported formats: `bookType == CBX`, or an `AUDIOBOOK` that is Opus (`extension == "opus"`; for folder books check track `fileName`s in the audiobook info). `MOBI`, `AZW3` (which also covers `.azw`) and `FB2` are converted to EPUB on the device (ADR 0005).
 - 404 `BOOK_NOT_FOUND`; 403 `FORBIDDEN` when outside the account's libraries.
+
+### Reading status (`readStatus`)
+- The values (`model/enums/ReadStatus.java`): `UNREAD, READING, RE_READING, READ, PARTIALLY_READ, PAUSED, WONT_READ, ABANDONED, UNSET`, kept per reader per Book. `AppBookSummary` (so `app/books` and the continue lists), `AppBookDetail` and the progress read all carry it (`app/mapper/AppBookMapper.java`), so reading it costs no request of its own.
+- It's absent when the reader has no progress row for the Book, and `NULL` after reset-progress: **absent ≠ `UNREAD`**. The web app shows a missing status as unread; Dogear treats an unknown value as no status too, so a value a newer Grimmory adds can't make the Book undecodable (`Core/Sources/DogearCore/ReadingStatus.swift`).
+- Every progress save works the status out again from the save's percent: ≥ 99.5 gives `READ`, > 0.1 gives `READING` (`ReadingProgressService.calculateReadStatus`, `READING_THRESHOLD`/`COMPLETED_THRESHOLD`). A save between the two turns a hand-set `READ`, `PAUSED`, `PARTIALLY_READ`, `RE_READING`, `ABANDONED` or `WONT_READ` into `READING`, so a hand-set status lasts only until the next save from any client; a save at ≤ 0.1 leaves the status as it is rather than dropping it to `UNREAD`.
+- No app DTO exposes `readStatusModifiedTime` or `dateFinished`, so a Reading status can't be compared newest-wins the way a Position is (ADR 0002).
+
+### `PUT /api/v1/app/books/{bookId}/status`
+- Body `{"status": "READ"}`, any of the nine values (`app/dto/UpdateStatusRequest.java`). 200 with an empty body. The normal Bearer token; there's no permission flag, but the Book must be in one of the account's libraries: 403 `FORBIDDEN` ("Access denied to this book") or 404 `BOOK_NOT_FOUND`. A progress row is created if the reader has none.
+- The Server stamps `readStatusModifiedTime = now`; the call takes no client time. `READ` also sets `dateFinished = now` **only if it's null**, and the other values leave a stale `dateFinished` as it was.
+- It leaves the progress columns, per-file Positions, `lastReadTime`, KOReader and Hardcover untouched, so a Book marked `UNREAD` still reopens where the reader left off. The Continue lists change only because they filter on the status: anything but `READING`/`RE_READING` drops the Book.
+- Dogear marks a Book `READ` or `UNREAD` through `Library.mark` (`Core/Sources/DogearCore/Library.swift`), then writes the status into the cached Book itself, so the shelf, its filter and the catalog card need no refresh.
+- Offline, the mark becomes a **queued mark** (see `GLOSSARY.md`) in the Positions store, stamped with the device time, and the shelf follows it without touching the cached status. `Library.flushMarks` sends the queue after the Outbox: for each mark it reads the progress GET, whose `readStatus` must still be the one the mark saw — the status the Server holds once this device's queued Positions arrive, since a save moves it — then `PUT …/status`. A mismatch, 404 or 403 drops the mark; an offline failure keeps the rest for later. Each accepted mark's status is written into the cached Book, stamped with when the reader marked it. A mark made online replaces a queued one for the same Book.
 
 ### Web Book DTO (`GET /api/v1/books/{id}`)
 - Different shape (`model/dto/Book.java`); its `epubProgress` is the only read that exposes `contentSourceProgressPercent` and `ttsPositionCfi` (from the most recent *file* row, `ReadingProgressService.enrichBookWithProgress`). Dogear doesn't use it.

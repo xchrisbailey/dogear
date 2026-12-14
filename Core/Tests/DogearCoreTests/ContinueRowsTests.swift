@@ -28,7 +28,8 @@ struct ContinueRowsTests {
     func library(on server: FakeGrimmory) throws -> Library {
         Library(
             account: Account(urlSession: server.session, tokenStore: tokenStore, clock: clock),
-            store: try LibraryStore(url: directory.appending(path: "Library.store"))
+            store: try LibraryStore(url: directory.appending(path: "Library.store")),
+            positions: try positions(), clock: clock
         )
     }
 

@@ -6,6 +6,8 @@ import TearHost
 struct OutboxAction: Codable, Sendable, Equatable {
     var op: String
     var file: Int?
+    /// The Reading status a mark sets.
+    var status: String?
 }
 
 struct OutboxReply: Codable, Sendable {
@@ -16,6 +18,18 @@ struct OutboxReply: Codable, Sendable {
     /// The reading catchUp moved the reader to.
     var caughtUp: Int?
     var error: String?
+    /// Whether a mark was held on the device rather than sent.
+    var queued: Bool?
+    /// The cached Book's Reading status after a mark, sent or held.
+    var status: String?
+    /// The marks a flush sent, which the cache took.
+    var accepted: [AcceptedMark]?
+}
+
+struct AcceptedMark: Codable, Sendable {
+    var book: Int
+    var status: String
+    var at: Double
 }
 
 struct Inspection: Codable, Sendable {
@@ -25,10 +39,25 @@ struct Inspection: Codable, Sendable {
         var at: Double
     }
 
+    struct Wait: Codable, Sendable {
+        var book: Int
+        var status: String
+        var at: Double
+    }
+
+    struct Cached: Codable, Sendable {
+        var book: Int
+        var status: String?
+    }
+
     var latest: [Entry]
     var outbox: [Entry]
     /// Readings pushed over newer reading the Server already held.
     var stalePushes: [Int]
+    /// Marks waiting for the Server.
+    var marks: [Wait]
+    /// The Reading status of each Book in the Library's cache.
+    var cached: [Cached]
 }
 
 /// The real Positions actor and SharedPositions over a fake progress endpoint, one per trial.
@@ -43,6 +72,7 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
     let shared: SharedPositions
     let positions: Positions
     let store: PositionStore
+    let library: Library
     let storeDir: URL
     private let counter = Mutex(0)
     private let recordedAt = Mutex<[Int: Date]>([:])
@@ -58,6 +88,13 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
         storeDir = URL(fileURLWithPath: ctx.dataDir).appending(path: "positions-\(UUID().uuidString)")
         store = try PositionStore(url: storeDir.appending(path: "Positions.store"))
         positions = Positions(store: store, clock: clock)
+        let libraryStore = try LibraryStore(url: storeDir.appending(path: "Library.store"))
+        // The app's Library, with the two Books on it and no Reading status to start with.
+        block {
+            let cache = LibraryCache(modelContainer: libraryStore.container)
+            try? await cache.replace(books: Books.all, navigation: Navigation())
+        }
+        library = Library(account: account, store: libraryStore, positions: positions, clock: clock)
     }
 
     private func next() -> Int {
@@ -75,7 +112,23 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
                 recordedAt.withLock { $0[n] = p.recordedAt }
                 reply.n = n
             case "flush":
+                // AppModel.flushOutbox's order: the Positions first, then the marks they decide.
                 try await positions.flushOutbox(to: shared)
+                reply.accepted = try await library.flushMarks(to: shared).map {
+                    AcceptedMark(book: $0.bookID, status: $0.status.rawValue, at: $0.madeAt.timeIntervalSince1970)
+                }
+            case "mark":
+                let status = ReadingStatus(rawValue: a.status ?? "READ") ?? .read
+                _ = try await library.mark(status, of: Books.bookID(file: file))
+                let cached = await library.cachedBooks().first { $0.id == Books.bookID(file: file) }
+                reply.status = cached?.readStatus?.rawValue
+                reply.queued = await positions.queuedMark(bookID: Books.bookID(file: file)) != nil
+            case "webMark":
+                server.webMark(bookID: Books.bookID(file: file), status: a.status ?? "READ")
+            case "serverDown":
+                server.setDown(true)
+            case "serverUp":
+                server.setDown(false)
             case "catchUp":
                 let format: BookFile.Format = file == Books.epubFile ? .epub : .pdf
                 let p = try await positions.catchUp(format, bookID: Books.bookID(file: file), bookFileID: file, from: shared)
@@ -87,6 +140,7 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
             case "signOut":
                 // AppModel.signOut's order.
                 await account.signOut()
+                await library.forget()
                 await positions.forget()
             default:
                 throw HostError("unknown op \(a.op)")
@@ -124,6 +178,8 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
     func inspect() -> Inspection {
         block {
             let latest = await self.positions.all()
+            let marks = await self.positions.queuedMarks()
+            let cached = await self.library.cachedBooks()
             // A fresh context each time, so nothing it cached hides a later save.
             let outbox = await PositionCache(modelContainer: self.store.container).outbox()
             let times = self.recordedAt.withLock { $0 }
@@ -140,7 +196,11 @@ final class PositionsApp: TearHostApp, @unchecked Sendable {
                     .sorted { $0.file < $1.file },
                 outbox: outbox.map { .init(file: $0.position.bookFileID, n: Books.n(of: $0.position.location), at: $0.position.recordedAt.timeIntervalSince1970) }
                     .sorted { $0.file < $1.file },
-                stalePushes: stale
+                stalePushes: stale,
+                marks: marks.map { .init(book: $0.bookID, status: $0.status.rawValue, at: $0.madeAt.timeIntervalSince1970) }
+                    .sorted { $0.book < $1.book },
+                cached: cached.map { .init(book: $0.id, status: $0.readStatus?.rawValue) }
+                    .sorted { $0.book < $1.book }
             )
         }
     }

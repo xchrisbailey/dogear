@@ -4,9 +4,16 @@ import Foundation
 public actor Library {
     private let account: Account
     private let cache: LibraryCache
+    /// The reader's Positions here, which a mark made offline is queued in and which decide what
+    /// the Server's Reading status will be once the Outbox arrives.
+    private let positions: Positions
+    /// Stamps a mark made here, so the shelf shows it over the reading before it.
+    private let clock: any WallClock
 
-    public init(account: Account, store: LibraryStore) {
+    public init(account: Account, store: LibraryStore, positions: Positions, clock: any WallClock = SystemClock()) {
         self.account = account
+        self.positions = positions
+        self.clock = clock
         cache = LibraryCache(modelContainer: store.container)
     }
 
@@ -29,6 +36,45 @@ public actor Library {
         try? await cache.replace(books: books, navigation: navigation)
         try await refreshContinueRows()
         return books
+    }
+
+    /// Sets the Book's Reading status on the Server, then in the cached Book, so the shelf, its
+    /// filter and the catalog card show it without a refresh. Positions and `lastReadTime` are left
+    /// alone, so a Book marked unread reopens where the reader left off. Returns the updated Book,
+    /// or nil when the cache doesn't have it.
+    ///
+    /// An unreachable Server holds the mark on the device instead, where the shelf shows it at once,
+    /// for `flushMarks(to:)` to send once it's reachable again.
+    @discardableResult
+    public func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) -> Book? {
+        do throws(RequestError) {
+            try await SharedPositions(account: account).mark(status, of: bookID)
+        } catch .unreachable {
+            guard let book = await cache.book(bookID) else { throw .unreachable }
+            // What the Server will hold once the Outbox arrives, which the mark replaces.
+            await positions.queue(status, of: bookID, seen: book.predictedStatus(including: await positions.all()))
+            return book
+        }
+        // The mark now stands on the Server, so one queued before it is no longer the later word.
+        await positions.dropQueuedMark(bookID: bookID)
+        // A cache that can't be written costs the shelf the mark until the next refresh reads it
+        // from the Server; the mark itself stands.
+        return try? await cache.mark(status, of: bookID, at: clock.now())
+    }
+
+    /// Sends the marks queued while the Server was unreachable, then writes each one the Server
+    /// accepted into its cached Book, so the shelf, its filter and the catalog card show it. A mark
+    /// the Server has moved on from is dropped, as is one for a Book it can't reach.
+    ///
+    /// Call it after `Positions.flushOutbox`: the Positions it sends decide the Reading status the
+    /// marks are compared against.
+    @discardableResult
+    public func flushMarks(to shared: SharedPositions) async throws(RequestError) -> [QueuedMark] {
+        let accepted = try await positions.flushMarks(to: shared)
+        for mark in accepted {
+            _ = try? await cache.mark(mark.status, of: mark.bookID, at: mark.madeAt)
+        }
+        return accepted
     }
 
     /// The most Books each continue row shows.
@@ -157,6 +203,12 @@ private struct LibraryClient {
         /// A percentage.
         var readProgress: Double?
         var lastReadTime: String?
+        /// Absent when the reader has no progress row for the Book, or its status was reset.
+        var readStatus: String?
+        /// The same per-format progress objects the progress read carries, for the card's lines.
+        var epubProgress: SharedPositions.Progress.EPUB?
+        var pdfProgress: SharedPositions.Progress.PDF?
+        var audiobookProgress: SharedPositions.Progress.Audiobook?
     }
 
     private struct AudiobookInfo: Decodable {
@@ -232,6 +284,10 @@ private struct LibraryClient {
                 sizeKB: file.fileSizeKb
             ))
         }
+        let progress = SharedPositions.Progress(
+            epubProgress: detail.epubProgress, pdfProgress: detail.pdfProgress,
+            audiobookProgress: detail.audiobookProgress
+        ).latestFormatProgress()
         return Book(
             id: detail.id,
             title: detail.title ?? "Untitled",
@@ -242,7 +298,11 @@ private struct LibraryClient {
             audiobookCover: detail.audiobookCoverUpdatedOn.map { Cover(bookID: id, kind: .audiobook, updatedOn: $0) },
             libraryID: detail.libraryId,
             serverThroughBook: detail.readProgress.map { $0 / 100 },
-            serverLastRead: detail.lastReadTime.flatMap(SharedPositions.date)
+            serverLastRead: detail.lastReadTime.flatMap(SharedPositions.date),
+            // A value a newer Grimmory added costs the status, not the whole Book.
+            readStatus: detail.readStatus.flatMap(ReadingStatus.init(rawValue:)),
+            serverEbookProgress: progress.ebook,
+            serverAudiobookProgress: progress.audiobook
         )
     }
 

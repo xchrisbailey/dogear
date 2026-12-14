@@ -39,6 +39,8 @@ final class AppModel {
     private(set) var continueRows = ContinueRows()
     /// The latest Position in every Book file read on this device, for showing how far in each Book is.
     private(set) var recordedPositions: [Position] = []
+    /// Marks made here the Server hasn't accepted yet, by Book, which the shelf shows at once.
+    private(set) var queuedMarks: [Int: QueuedMark] = [:]
     /// The audiobook in the player. It plays on while the player is closed, until it's ejected.
     private(set) var nowPlaying: NowPlaying?
     /// Whether the player is open over the library.
@@ -53,8 +55,13 @@ final class AppModel {
 
     init(account: Account) {
         self.account = account
-        library = (try? LibraryStore.onDevice()).map { Library(account: account, store: $0) }
-        positions = (try? PositionStore.onDevice()).map { Positions(store: $0) }
+        // The Library queues a mark made offline in the same store as the Positions, so the two
+        // are opened together or not at all.
+        let positions = (try? PositionStore.onDevice()).map { Positions(store: $0) }
+        self.positions = positions
+        library = positions.flatMap { positions in
+            (try? LibraryStore.onDevice()).map { Library(account: account, store: $0, positions: positions) }
+        }
         sharedPositions = SharedPositions(account: account)
         let transport = BackgroundTransport()
         downloads = try? Downloads.onDevice(account: account, transport: transport)
@@ -224,12 +231,21 @@ final class AppModel {
         }
     }
 
-    /// Failures leave the Outbox as it is for the next try; the indicator shows it's waiting.
-    /// Afterwards the Server's continue rows include what was just sent.
+    /// Failures leave the Outbox and the queued marks as they are for the next try; the indicator
+    /// shows what's waiting. Afterwards the Server's continue rows include what was just sent.
     func flushOutbox() async {
-        try? await positions?.flushOutbox(to: sharedPositions)
+        var positionsSent = true
+        do {
+            try await positions?.flushOutbox(to: sharedPositions)
+        } catch {
+            positionsSent = false
+        }
+        // The marks go after the Positions: each save moves the Reading status a mark is compared
+        // against, so a flush that stopped partway (offline, signed out or rate-limited) keeps the
+        // marks waiting for the next try with the rest.
+        if positionsSent { _ = try? await library?.flushMarks(to: sharedPositions) }
         try? await library?.refreshContinueRows()
-        await showContinueRows()
+        await showReading()
     }
 
     /// Leaving the app: only the Outbox, so the time iOS gives goes to the Positions.
@@ -237,9 +253,13 @@ final class AppModel {
         try? await positions?.flushOutbox(to: sharedPositions)
     }
 
-    /// Recomputes the rows from the cache and this device's Positions, which works offline.
-    func showContinueRows() async {
+    /// Recomputes the rows, the reading here and the marks waiting for the Server, which works
+    /// offline.
+    func showReading() async {
         recordedPositions = await positions?.all() ?? []
+        queuedMarks = (await positions?.queuedMarks() ?? []).reduce(into: [:]) { marks, mark in
+            marks[mark.bookID] = mark
+        }
         guard let library else { return }
         continueRows = await library.continueRows(including: recordedPositions)
     }
@@ -247,11 +267,13 @@ final class AppModel {
     func observePositions() async {
         guard let positions else { return }
         let changes = await positions.changes()
-        await showContinueRows()
+        await showReading()
         for await _ in changes {
-            await showContinueRows()
+            await showReading()
         }
     }
+
+    var waitingToSync: WaitingToSync { WaitingToSync(positions: outboxCount, marks: queuedMarks.count) }
 
     func signIn(address: String, username: String, password: String) async throws(SignInError) {
         session = try await account.signIn(address: address, username: username, password: password)
@@ -266,6 +288,7 @@ final class AppModel {
         await downloads?.removeAll()
         continueRows = ContinueRows()
         recordedPositions = []
+        queuedMarks = [:]
         session = nil
     }
 }

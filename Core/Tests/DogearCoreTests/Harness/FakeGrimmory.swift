@@ -48,6 +48,8 @@ final class FakeGrimmory: Sendable {
         var shelves: [Shelf] = []
         /// `app-progress-*` fixture names by Book id.
         var sharedPositions: [Int: String] = [:]
+        /// The Reading status a mark set, by Book id, which the Book's detail serves from then on.
+        var readingStatus: [Int: String] = [:]
         /// What `app/users/me` reports; the fixture's reader may download.
         var canDownload = true
         var isAdmin = false
@@ -92,6 +94,11 @@ final class FakeGrimmory: Sendable {
     /// broken Server would.
     func answer(_ method: String, _ pathPrefix: String, with reply: FakeServer.Reply) {
         state.withLock { $0.overrides.append((method, pathPrefix, reply)) }
+    }
+
+    /// Forgets the requests recorded so far, which an attempt made while unreachable otherwise leaves.
+    func clearRequests() {
+        state.withLock { $0.requests = [] }
     }
 
     /// The Server answers for itself again.
@@ -140,7 +147,7 @@ final class FakeGrimmory: Sendable {
                 return Self.fixture("version", replacing: ["v3.5.0": state.version])
             default:
                 // Grimmory answers unknown paths with its web app, not a 404.
-                return Self.progress(recorded, state: state) ?? Self.download(recorded, state: state) ?? Self.continueList(recorded, state: state) ?? Self.audiobookStream(recorded, state: state) ?? Self.library(recorded, state: state) ?? Self.epub(recorded, state: state)
+                return Self.status(recorded, state: &state) ?? Self.progress(recorded, state: &state) ?? Self.download(recorded, state: state) ?? Self.continueList(recorded, state: state) ?? Self.audiobookStream(recorded, state: state) ?? Self.library(recorded, state: state) ?? Self.epub(recorded, state: state)
                     ?? Self.content(recorded, state: state) ?? Self.spaPage
             }
         }

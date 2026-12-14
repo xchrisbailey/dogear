@@ -98,12 +98,12 @@ struct SettingsView: View {
             }
             .accessibilityElement(children: .combine)
         }
-        if model.outboxCount > 0 {
+        if model.waitingToSync.count > 0 {
             RowRule()
             SettingsRow {
                 Text("Waiting to sync")
                 Spacer()
-                Text(model.outboxCount == 1 ? "1 Position" : "\(model.outboxCount) Positions")
+                Text(model.waitingToSync.summary ?? "")
                     .foregroundStyle(palette.inkSecondary)
             }
         }
@@ -304,7 +304,7 @@ private struct SignOutRow: View {
     /// Downloads go too: another account or Server numbers its Books differently.
     private var warning: String {
         let again = "Signing in again needs your Server address and password."
-        return switch (model.outboxCount > 0, !model.downloadList.downloads.isEmpty) {
+        return switch (model.waitingToSync.count > 0, !model.downloadList.downloads.isEmpty) {
         case (true, true): "Some of your reading progress hasn't reached your Server yet. Signing out discards it and removes your Downloads from this device."
         case (true, false): "Some of your reading progress hasn't reached your Server yet. Signing out discards it. \(again)"
         case (false, true): "Signing out removes your Downloads from this device. \(again)"

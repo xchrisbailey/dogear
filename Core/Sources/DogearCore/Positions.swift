@@ -7,6 +7,7 @@ public actor Positions {
     private let cache: PositionCache
     private let clock: any WallClock
     private var flushing: Task<Result<Void, RequestError>, Never>?
+    private var flushingMarks: Task<Result<[QueuedMark], RequestError>, Never>?
     private var observers: [UUID: AsyncStream<Int>.Continuation] = [:]
     private var changeObservers: [UUID: AsyncStream<Void>.Continuation] = [:]
     /// The last Position this device pushed, by Book file. The Server stamps a push with its own,
@@ -27,6 +28,9 @@ public actor Positions {
     ///
     /// An EPUB Position without a CFI stays on the device: the Server keeps an EPUB's Shared
     /// position only with one, so sharing it would erase the place other devices open at.
+    ///
+    /// A Position the Server will receive cancels a mark queued before it, in the same save: the
+    /// Server works the Reading status out from this Position, which is the later word on the Book.
     @discardableResult
     public func record(_ location: Position.Location, bookFileID: Int, bookID: Int) async throws -> Position {
         let position = Position(bookFileID: bookFileID, location: location, recordedAt: clock.now())
@@ -37,13 +41,100 @@ public actor Positions {
     }
 
     /// Saves where the reader landed on opening a Book file, without adding it to the Outbox:
-    /// it's where they already were, here or elsewhere.
+    /// it's where they already were, here or elsewhere, so it cancels no mark and decides no
+    /// Reading status.
     @discardableResult
     public func recordLanding(_ location: Position.Location, bookFileID: Int) async throws -> Position {
-        let position = Position(bookFileID: bookFileID, location: location, recordedAt: clock.now())
+        let position = Position(bookFileID: bookFileID, location: location, recordedAt: clock.now(), isShared: false)
         try await cache.save(position, outboxBookID: nil)
         announceChange()
         return position
+    }
+
+    /// Holds a mark made here until the Server can take it. At most one per Book: a newer mark
+    /// replaces the older, since only the latest word on the Book matters.
+    ///
+    /// The mark is stamped here rather than by the caller, so it's ordered against `record`: a
+    /// Position saved after it must cancel it, and one saved before must not.
+    ///
+    /// A store that can't be written loses the mark, as an Outbox entry it can't remove is lost
+    /// with it; the shelf has already shown the mark, and the next refresh shows the Server's.
+    public func queue(_ status: ReadingStatus, of bookID: Int, seen: ReadingStatus?) async {
+        let mark = QueuedMark(bookID: bookID, status: status, seen: seen, madeAt: clock.now())
+        try? await cache.saveMark(mark)
+        announceChange()
+    }
+
+    /// The marks waiting for the Server, oldest first.
+    public func queuedMarks() async -> [QueuedMark] {
+        await cache.marks()
+    }
+
+    public func queuedMark(bookID: Int) async -> QueuedMark? {
+        await cache.mark(bookID: bookID)
+    }
+
+    /// Drops a queued mark the Server has since taken another way, such as a mark made online.
+    public func dropQueuedMark(bookID: Int) async {
+        try? await cache.removeMark(bookID: bookID)
+        announceChange()
+    }
+
+    /// Sends the queued marks, oldest first, and returns the ones the Server accepted. Call it after
+    /// `flushOutbox`, never before: each Position it sends moves the Book's Reading status, which is
+    /// what a mark is compared against.
+    ///
+    /// A mark waits while its Book still has Positions in the Outbox, and goes only if the Server's
+    /// Reading status still matches the one seen when it was made. A mark it has moved on from is
+    /// dropped, as is one for a Book that's gone or out of reach, since neither can ever be accepted.
+    /// Offline, signed out or rate-limited stops the flush and keeps the rest for next time.
+    public func flushMarks(to shared: SharedPositions) async throws(RequestError) -> [QueuedMark] {
+        // One flush at a time, so a mark is never sent twice.
+        while let flushingMarks { _ = await flushingMarks.value }
+        let task = Task { await pushMarks(to: shared) }
+        flushingMarks = task
+        return try await task.value.get()
+    }
+
+    private func pushMarks(to shared: SharedPositions) async -> Result<[QueuedMark], RequestError> {
+        defer { flushingMarks = nil }
+        let startGeneration = generation
+        var accepted: [QueuedMark] = []
+        for mark in await cache.marks() {
+            guard generation == startGeneration else { return .success([]) }
+            // The Positions go first: each save moves the Reading status a mark is compared against,
+            // so the Server has to have the reading before the mark arrives.
+            if await cache.outbox().contains(where: { $0.bookID == mark.bookID }) { continue }
+            do throws(RequestError) {
+                let held = try await shared.progress(bookID: mark.bookID)
+                guard generation == startGeneration else { return .success([]) }
+                guard held.status == mark.seen else {
+                    // The Book has moved on since the mark was made: another client read or marked it.
+                    try? await cache.removeMark(bookID: mark.bookID)
+                    continue
+                }
+                try await shared.mark(mark.status, of: mark.bookID)
+                guard generation == startGeneration else { return .success([]) }
+                try? await cache.removeMark(bookID: mark.bookID)
+                accepted.append(mark)
+            } catch .notFound, .forbidden {
+                guard generation == startGeneration else { return .success([]) }
+                // The Book is gone or out of the reader's reach, so retrying can never succeed.
+                try? await cache.removeMark(bookID: mark.bookID)
+            } catch {
+                switch error {
+                case .unreachable, .signedOut, .needsSignIn, .rateLimited:
+                    // The next mark would fail the same way, so they all wait for the next flush.
+                    return .failure(error)
+                default:
+                    // A refusal of this mark (a 4xx such as 400) or a reply Dogear can't read. Either
+                    // is about this mark alone, so the marks after it still go, and it waits for the
+                    // next flush rather than being lost: only a gone Book is dropped, above.
+                    continue
+                }
+            }
+        }
+        return .success(accepted)
     }
 
     /// The Shared position to move an open reader or player to, when it's reading done elsewhere
@@ -191,8 +282,8 @@ public actor Positions {
         return .success(())
     }
 
-    /// Drops every Position and the Outbox, so the next account or Server starts clean.
-    /// The caller warns about a non-empty Outbox first.
+    /// Drops every Position, the Outbox and the queued marks, so the next account or Server starts
+    /// clean. The caller warns about work still waiting first.
     public func forget() async {
         // Work already waiting on the Server answers for the account that's signing out, so it
         // must not write to the cleared store when it returns.
@@ -211,7 +302,7 @@ public struct PositionStore: Sendable {
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         container = try ModelContainer(
-            for: StoredPosition.self, OutboxEntry.self, configurations: ModelConfiguration(url: url)
+            for: StoredPosition.self, OutboxEntry.self, QueuedMarkEntry.self, configurations: ModelConfiguration(url: url)
         )
     }
 
@@ -245,6 +336,21 @@ public struct PositionStore: Sendable {
         self.bookID = bookID
         self.recordedAt = recordedAt
         self.payload = payload
+    }
+}
+
+/// One per Book: only the newest mark matters, since it's the later word on the Book.
+@Model final class QueuedMarkEntry {
+    @Attribute(.unique) var bookID: Int
+    var status: String
+    var seen: String?
+    var madeAt: Date
+
+    init(bookID: Int, status: String, seen: String?, madeAt: Date) {
+        self.bookID = bookID
+        self.status = status
+        self.seen = seen
+        self.madeAt = madeAt
     }
 }
 
@@ -283,6 +389,11 @@ struct WaitingPosition: Sendable {
                 modelContext.insert(OutboxEntry(
                     bookFileID: position.bookFileID, bookID: bookID, recordedAt: position.recordedAt, payload: payload
                 ))
+            }
+            // The Server works the Reading status out from this save, so a mark made before it is
+            // no longer the later word on the Book.
+            if let mark = markEntry(bookID), mark.madeAt < position.recordedAt {
+                modelContext.delete(mark)
             }
         }
         try modelContext.save()
@@ -338,14 +449,55 @@ struct WaitingPosition: Sendable {
         try modelContext.save()
     }
 
+    func marks() -> [QueuedMark] {
+        let descriptor = FetchDescriptor<QueuedMarkEntry>(sortBy: [SortDescriptor(\.madeAt)])
+        return ((try? modelContext.fetch(descriptor)) ?? []).compactMap { entry in
+            guard let status = ReadingStatus(rawValue: entry.status) else { return nil }
+            return QueuedMark(
+                bookID: entry.bookID, status: status,
+                seen: entry.seen.flatMap(ReadingStatus.init(rawValue:)), madeAt: entry.madeAt
+            )
+        }
+    }
+
+    func mark(bookID: Int) -> QueuedMark? {
+        marks().first { $0.bookID == bookID }
+    }
+
+    func saveMark(_ mark: QueuedMark) throws {
+        if let entry = markEntry(mark.bookID) {
+            entry.status = mark.status.rawValue
+            entry.seen = mark.seen?.rawValue
+            entry.madeAt = mark.madeAt
+        } else {
+            modelContext.insert(QueuedMarkEntry(
+                bookID: mark.bookID, status: mark.status.rawValue, seen: mark.seen?.rawValue, madeAt: mark.madeAt
+            ))
+        }
+        try modelContext.save()
+    }
+
+    func removeMark(bookID: Int) throws {
+        guard let entry = markEntry(bookID) else { return }
+        modelContext.delete(entry)
+        try modelContext.save()
+    }
+
     func clear() throws {
         try modelContext.delete(model: StoredPosition.self)
         try modelContext.delete(model: OutboxEntry.self)
+        try modelContext.delete(model: QueuedMarkEntry.self)
         try modelContext.save()
     }
 
     private func stored(_ bookFileID: Int) -> StoredPosition? {
         var descriptor = FetchDescriptor<StoredPosition>(predicate: #Predicate { $0.bookFileID == bookFileID })
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor))?.first
+    }
+
+    private func markEntry(_ bookID: Int) -> QueuedMarkEntry? {
+        var descriptor = FetchDescriptor<QueuedMarkEntry>(predicate: #Predicate { $0.bookID == bookID })
         descriptor.fetchLimit = 1
         return (try? modelContext.fetch(descriptor))?.first
     }

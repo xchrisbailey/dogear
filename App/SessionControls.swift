@@ -107,13 +107,13 @@ struct OutboxIndicator: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.outboxCount > 0 {
+        if model.waitingToSync.count > 0 {
             Image(systemName: "icloud.and.arrow.up")
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(model.outboxCount == 1
-                    ? "1 Position waiting to sync"
-                    : "\(model.outboxCount) Positions waiting to sync")
-                .help("Reading progress waiting to sync")
+                .accessibilityLabel(model.waitingToSync.count == 1
+                    ? "1 item waiting to sync"
+                    : "\(model.waitingToSync.count) items waiting to sync")
+                .help("Reading waiting to sync")
         }
     }
 }

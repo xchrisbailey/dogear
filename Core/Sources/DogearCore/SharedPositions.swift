@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reads and writes Shared positions through the Server's app progress endpoint, so Grimmory's
-/// web reader and Dogear pick up where the other left off.
+/// Reads and writes the Server's side of reading through its app endpoints: the Shared position
+/// Grimmory's web reader and Dogear both pick up from, and the Book's Reading status.
 public struct SharedPositions: Sendable {
     private let account: Account
 
@@ -41,6 +41,19 @@ public struct SharedPositions: Sendable {
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONEncoder().encode(body)
+        try await account.deliver(request)
+    }
+
+    /// Sets the Book's Reading status. The call carries no client time, so the Server stamps it with
+    /// its own; marks can't be ordered newest-wins the way Positions are (ADR 0002).
+    public func mark(_ status: ReadingStatus, of bookID: Int) async throws(RequestError) {
+        guard let server = await account.session?.server else { throw .signedOut }
+        var request = URLRequest(url: server.appending(path: "api/v1/app/books/\(bookID)/status"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // An empty body would have the Server refuse the mark for a reason that isn't the reader's.
+        guard let body = try? JSONEncoder().encode(["status": status.rawValue]) else { throw .serverChanged }
+        request.httpBody = body
         try await account.deliver(request)
     }
 
@@ -92,12 +105,16 @@ public struct SharedPositions: Sendable {
             var href: String?
             var percentage: Double?
             var updatedAt: String?
+
+            var progress: ServerProgress? { serverProgress(percentage, updatedAt) }
         }
 
         struct PDF: Decodable {
             var page: Int?
             var percentage: Double?
             var updatedAt: String?
+
+            var progress: ServerProgress? { serverProgress(percentage, updatedAt) }
         }
 
         struct Audiobook: Decodable {
@@ -105,11 +122,27 @@ public struct SharedPositions: Sendable {
             var trackIndex: Int?
             var percentage: Double?
             var updatedAt: String?
+
+            var progress: ServerProgress? { serverProgress(percentage, updatedAt) }
         }
 
         var epubProgress: EPUB?
         var pdfProgress: PDF?
         var audiobookProgress: Audiobook?
+        /// The Server's Reading status; absent when it holds none. A value a newer Grimmory adds
+        /// reads as none, so it can't fail the decode.
+        var readStatus: String?
+
+        /// The Reading status a queued mark is compared against at the flush.
+        var status: ReadingStatus? { readStatus.flatMap(ReadingStatus.init(rawValue:)) }
+
+        /// How far in each of the Book's formats, and when, as the catalog card's lines show them.
+        /// Grimmory keeps the EPUB and PDF objects apart, so the newer of those two is the Book's
+        /// ebook progress.
+        func latestFormatProgress() -> (ebook: ServerProgress?, audiobook: ServerProgress?) {
+            ([epubProgress?.progress, pdfProgress?.progress].compactMap(\.self).max { $0.recordedAt < $1.recordedAt },
+             audiobookProgress?.progress)
+        }
 
         /// Compared by the format's own `updatedAt` rather than the Book's `lastReadTime`, which
         /// also moves when another of the Book's files is read.
@@ -151,4 +184,11 @@ public struct SharedPositions: Sendable {
             }
         }
     }
+}
+
+/// A per-format progress object's percentage and time, ready for the catalog card. nil until the
+/// Server has both.
+private func serverProgress(_ percentage: Double?, _ updatedAt: String?) -> ServerProgress? {
+    guard let percentage, let recordedAt = updatedAt.flatMap(SharedPositions.date) else { return nil }
+    return ServerProgress(throughBook: percentage / 100, recordedAt: recordedAt)
 }

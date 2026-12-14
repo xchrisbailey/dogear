@@ -10,6 +10,8 @@ struct CassetteCase: View {
     let book: Book
     /// nil when the Book was never played.
     let throughBook: Double?
+    /// Which Book shows as finished: only one in progress carries the progress bar.
+    let shelfState: ShelfState
     let download: ShelfDownload
 
     @Environment(\.palette) private var palette
@@ -31,6 +33,7 @@ struct CassetteCase: View {
                 Ellipse().fill(.black.opacity(0.45)).frame(height: 6).blur(radius: 2.5).offset(y: 2)
             }
             .shadow(color: .black.opacity(0.3), radius: 3, x: 2, y: 1)
+            .receded(shelfState == .finished)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
     }
@@ -38,7 +41,7 @@ struct CassetteCase: View {
     /// How far through, and the Download, along the foot of the case.
     private var marks: some View {
         HStack(spacing: 4) {
-            if let throughBook {
+            if shelfState.showsProgress, let throughBook {
                 Capsule()
                     .fill(.black.opacity(0.18))
                     .frame(height: 3)
@@ -77,7 +80,10 @@ struct CassetteCase: View {
         var parts = [book.title]
         if !book.authors.isEmpty { parts.append(book.authors.formatted(.list(type: .and))) }
         parts.append(contentsOf: BookFormats.labels(for: book.files))
-        if let throughBook { parts.append("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) played") }
+        if shelfState.showsProgress, let throughBook {
+            parts.append("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) played")
+        }
+        if shelfState == .finished { parts.append(book.finishedWord(showing: .audiobooks)) }
         if let spoken = download.spoken { parts.append(spoken) }
         return parts.joined(separator: ", ")
     }

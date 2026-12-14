@@ -84,6 +84,23 @@ public struct LibraryStore: Sendable {
         try modelContext.save()
     }
 
+    func book(_ bookID: Int) -> Book? {
+        guard let cached = cached(bookID) else { return nil }
+        return try? JSONDecoder().decode(Book.self, from: cached.payload)
+    }
+
+    /// Writes a Book's Reading status into the cached Book, so it shows without a refresh. Leaves
+    /// the Book's place in the library and every other row alone; nil when there's no such Book.
+    /// A save that fails is thrown, so the caller doesn't report the mark as shown.
+    func mark(_ status: ReadingStatus, of bookID: Int, at date: Date) throws -> Book? {
+        guard let cached = cached(bookID), var book = book(bookID) else { return nil }
+        book.readStatus = status
+        book.markedAt = date
+        cached.payload = try JSONEncoder().encode(book)
+        try modelContext.save()
+        return book
+    }
+
     func continueRows() -> ServerContinueRows {
         let cached = (try? modelContext.fetch(FetchDescriptor<CachedContinueRows>()))?.first
         return cached.flatMap { try? JSONDecoder().decode(ServerContinueRows.self, from: $0.payload) } ?? ServerContinueRows()
@@ -93,6 +110,12 @@ public struct LibraryStore: Sendable {
         try modelContext.delete(model: CachedContinueRows.self)
         modelContext.insert(CachedContinueRows(payload: try JSONEncoder().encode(continueRows)))
         try modelContext.save()
+    }
+
+    private func cached(_ bookID: Int) -> CachedBook? {
+        var descriptor = FetchDescriptor<CachedBook>(predicate: #Predicate { $0.id == bookID })
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor))?.first
     }
 
     func image(for cover: Cover) -> Data? {

@@ -6,13 +6,20 @@ import SwiftUI
 struct CatalogCard: View {
     let book: Book
     let library: Library
-    /// nil when the Book was never read.
-    let throughBook: Double?
+    let progress: [FormatProgress]
+    /// Grimmory's Reading status as the card names it, which a mark made here changes.
+    let statusName: String
+    /// How the shelf shows the Book, which decides which marks it offers.
+    let shelfState: ShelfState
     /// The Book files that can be opened, one per format.
     let openable: [BookFile]
     @Binding var downloadProblem: String?
+    /// Marks the Book, with one of the marks it offers.
+    let mark: (ReadingMark) -> Void
     let open: (BookFile) -> Void
     let putBack: () -> Void
+
+    private var marks: [ReadingMark] { book.marks(showing: shelfState) }
 
     @Environment(AppModel.self) private var model
 
@@ -74,6 +81,10 @@ struct CatalogCard: View {
                         }
                         DownloadMenu(book: book, problem: $downloadProblem)
                             .buttonStyle(OutlinedActionStyle())
+                        ForEach(marks, id: \.self) { action in
+                            Button(action.name) { mark(action) }
+                                .buttonStyle(OutlinedActionStyle())
+                        }
                     }
                 }
                 .padding(20)
@@ -112,8 +123,9 @@ struct CatalogCard: View {
                     .padding(.bottom, 10)
             }
             line("Formats", BookFormats.labels(for: book.files).joined(separator: " · "))
-            if let throughBook {
-                line("Progress", "\(throughBook.formatted(.percent.precision(.fractionLength(0)))) through")
+            line("Status", statusName)
+            ForEach(progress) { entry in
+                line(entry.kind.name, entry.throughBook.formatted(.percent.precision(.fractionLength(0))))
             }
             if !onDevice.isEmpty {
                 line("On this device", onDevice.joined(separator: " · "))

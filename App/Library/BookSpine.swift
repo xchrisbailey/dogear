@@ -32,15 +32,43 @@ enum ShelfDownload: Equatable {
     }
 }
 
+extension View {
+    /// A finished Book recedes on the shelf: dulled, darkened and stood slightly back, so it's
+    /// there without asking to be read again.
+    func receded(_ finished: Bool) -> some View {
+        modifier(Receded(isFinished: finished))
+    }
+}
+
+/// Dulling, darkening and standing the Book back are the receded look, and they carry it alone: it
+/// keeps full opacity, which is what tells it from a Book Dogear can't open, dimmed to 0.92 under
+/// kraft paper or as a cassette it can't play at 0.7. Increase Contrast deepens the recession
+/// rather than fading the Book, so the two looks stay apart there too.
+private struct Receded: ViewModifier {
+    let isFinished: Bool
+
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let increased = contrast == .increased
+        content
+            .saturation(isFinished ? (increased ? 0.08 : 0.15) : 1)
+            .brightness(isFinished ? (increased ? -0.24 : -0.18) : 0)
+            .scaleEffect(isFinished ? 0.93 : 1, anchor: .bottom)
+    }
+}
+
 /// A Book standing on the shelf, spine out, its title read across the spine near the top.
 ///
 /// A ribbon out of the top means it's being read, a knot of thread at the foot that it's downloaded,
-/// and brown paper that Dogear can't open any of its ebook formats.
+/// and brown paper that Dogear can't open any of its ebook formats. A finished Book recedes.
 struct BookSpine: View {
     let book: Book
     let spine: Spine
     /// nil when the Book was never read.
     let throughBook: Double?
+    /// Which Book shows as finished: only one in progress carries the ribbon.
+    let shelfState: ShelfState
     let download: ShelfDownload
     let library: Library
 
@@ -140,7 +168,7 @@ struct BookSpine: View {
         .overlay(alignment: .top) { Color.white.opacity(0.18).frame(height: 1) }
         .clipShape(.rect(topLeadingRadius: 6, bottomLeadingRadius: 2, bottomTrailingRadius: 2, topTrailingRadius: 6))
         .overlay(alignment: .top) {
-            if throughBook != nil {
+            if shelfState.showsProgress, throughBook != nil {
                 Ribbon()
                     .fill(LinearGradient(colors: [Theme.ribbonDark, Theme.ribbon, Theme.ribbonDark], startPoint: .leading, endPoint: .trailing))
                     .frame(width: 7, height: 26)
@@ -158,6 +186,7 @@ struct BookSpine: View {
                 .offset(y: 2)
         }
         .shadow(color: .black.opacity(0.32), radius: 3, x: 2, y: 0)
+        .receded(shelfState == .finished)
         .task(id: cover) { await coverColors.load(cover, from: library) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
@@ -216,7 +245,10 @@ struct BookSpine: View {
         var parts = [book.title]
         if !book.authors.isEmpty { parts.append(book.authors.formatted(.list(type: .and))) }
         parts.append(contentsOf: BookFormats.labels(for: book.files))
-        if let throughBook { parts.append("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) read") }
+        if shelfState.showsProgress, let throughBook {
+            parts.append("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) read")
+        }
+        if shelfState == .finished { parts.append(book.finishedWord(showing: .ebooks)) }
         if let spoken = download.spoken { parts.append(spoken) }
         return parts.joined(separator: ", ")
     }

@@ -62,10 +62,10 @@ extension FakeGrimmory {
                 let ids = state.shelves.first { String($0.id) == shelfID }?.bookIDs ?? []
                 books = books.filter { ids.contains($0.id) }
             }
-            return page(of: books, query: request.query)
+            return page(of: books, query: request.query, state: state)
         case let r where r.count == 3 && r.starts(with: ["app", "books"]):
             guard let book = book(r[2]) else { return fixture("error-404-book", status: 404) }
-            return .response(status: 200, body: data(book.detailJSON))
+            return .response(status: 200, body: data(detail(book, state: state)))
         case let r where r.count == 3 && r[0] == "audiobooks" && r[2] == "info":
             guard let book = book(r[1]), let info = book.audiobookInfo else {
                 return fixture("error-404-book", status: 404)
@@ -88,10 +88,17 @@ extension FakeGrimmory {
         Data("\(kind)-\(bookID)".utf8)
     }
 
-    private static func page(of books: [ShelvedBook], query: [String: String]) -> FakeServer.Reply {
+    /// A Book's detail as the Server serves it, with the Reading status a mark set, if any.
+    private static func detail(_ book: ShelvedBook, state: State) -> [String: Any] {
+        var json = book.detailJSON
+        if let status = state.readingStatus[book.id] { json["readStatus"] = status }
+        return json
+    }
+
+    private static func page(of books: [ShelvedBook], query: [String: String], state: State) -> FakeServer.Reply {
         let size = min(Int(query["size"] ?? "") ?? 50, 50)
         let page = Int(query["page"] ?? "") ?? 0
-        let content = books.dropFirst(page * size).prefix(size).map(\.detailJSON)
+        let content = books.dropFirst(page * size).prefix(size).map { detail($0, state: state) }
         let totalPages = (books.count + size - 1) / size
         let body: [String: Any] = [
             "content": Array(content), "page": page, "size": size, "totalElements": books.count,
