@@ -81,6 +81,12 @@ Source: Grimmory v3.5.0 (`git clone --branch v3.5.0 https://github.com/grimmory-
 - Unsupported formats: `bookType == CBX`, or an `AUDIOBOOK` that is Opus (`extension == "opus"`; for folder books check track `fileName`s in the audiobook info). `MOBI`, `AZW3` (which also covers `.azw`) and `FB2` are converted to EPUB on the device (ADR 0005).
 - 404 `BOOK_NOT_FOUND`; 403 `FORBIDDEN` when outside the account's libraries.
 
+### Reading status (`readStatus`)
+- The values (`model/enums/ReadStatus.java`): `UNREAD, READING, RE_READING, READ, PARTIALLY_READ, PAUSED, WONT_READ, ABANDONED, UNSET`, kept per reader per Book. `AppBookSummary` (so `app/books` and the continue lists), `AppBookDetail` and the progress read all carry it (`app/mapper/AppBookMapper.java`), so reading it costs no request of its own.
+- It's absent when the reader has no progress row for the Book, and `NULL` after reset-progress: **absent ≠ `UNREAD`**. The web app shows a missing status as unread; Dogear treats an unknown value as no status too, so a value a newer Grimmory adds can't make the Book undecodable (`Core/Sources/DogearCore/ReadingStatus.swift`).
+- Every progress save works the status out again from the save's percent: ≥ 99.5 gives `READ`, > 0.1 gives `READING` (`ReadingProgressService.calculateReadStatus`, `READING_THRESHOLD`/`COMPLETED_THRESHOLD`). A save between the two turns a hand-set `READ`, `PAUSED`, `PARTIALLY_READ`, `RE_READING`, `ABANDONED` or `WONT_READ` into `READING`, so a hand-set status lasts only until the next save from any client; a save at ≤ 0.1 leaves the status as it is rather than dropping it to `UNREAD`.
+- No app DTO exposes `readStatusModifiedTime` or `dateFinished`, so a Reading status can't be compared newest-wins the way a Position is (ADR 0002).
+
 ### Web Book DTO (`GET /api/v1/books/{id}`)
 - Different shape (`model/dto/Book.java`); its `epubProgress` is the only read that exposes `contentSourceProgressPercent` and `ttsPositionCfi` (from the most recent *file* row, `ReadingProgressService.enrichBookWithProgress`). Dogear doesn't use it.
 
