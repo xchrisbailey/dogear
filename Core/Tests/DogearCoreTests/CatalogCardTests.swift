@@ -135,14 +135,20 @@ struct CatalogCardTests {
         ])
     }
 
-    /// A Book opened at its start has no line for that format yet.
-    @Test func aPositionAtTheStartIsNotAStartedFormat() async throws {
+    /// Grimmory counts a format as started only above 0.1 %, so a Book opened at its start, or
+    /// listened to for a few seconds, has no line for it.
+    @Test func aFormatNotYetStartedHasNoLine() async throws {
         let server = FakeGrimmory()
         server.shelve([mobyDickInEveryFormat])
         let book = try #require(try await signedInLibrary(on: server).refresh().first)
         let clock = TestClock(date("2026-11-19T12:00:00Z"))
         let positions = try positions(at: clock)
         try await positions.record(.audiobook(AudiobookLocation(trackIndex: 0, milliseconds: 0, throughBook: 0)), bookFileID: 32, bookID: 21)
+
+        #expect(book.formatProgress(including: await positions.all()).map(\.kind) == [.read])
+
+        clock.advance(by: 10)
+        try await positions.record(.audiobook(AudiobookLocation(trackIndex: 0, milliseconds: 18_000, throughBook: 0.0005)), bookFileID: 32, bookID: 21)
 
         #expect(book.formatProgress(including: await positions.all()).map(\.kind) == [.read])
     }

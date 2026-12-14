@@ -51,7 +51,9 @@ extension Book {
             } else {
                 throughBook = local?.location.throughBook ?? server?.throughBook
             }
-            guard let throughBook, throughBook > 0 else { return nil }
+            // Grimmory counts a format as started only above 0.1 %, so a Book opened at its start
+            // has no line.
+            guard let throughBook, ShelfState(throughBook: throughBook) != nil else { return nil }
             return FormatProgress(kind: kind, throughBook: throughBook)
         }
     }
