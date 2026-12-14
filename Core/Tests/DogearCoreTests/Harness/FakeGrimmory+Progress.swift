@@ -31,10 +31,11 @@ extension FakeGrimmory {
         }
         switch request.method {
         case "GET":
-            // The progress read carries the Reading status the Server holds, which a mark may have
-            // set since the fixture was written.
+            // The progress read carries the Reading status the Server holds: the one a mark set, or
+            // the Book's own in the Library, which a reader with a status always has a row for.
             var json = json(state.sharedPositions[bookID] ?? "app-progress-empty", replacing: [:])
-            if let status = state.readingStatus[bookID] { json["readStatus"] = status }
+            let shelved = state.library.first { $0.id == bookID }?.detailJSON["readStatus"] as? String
+            if let status = state.readingStatus[bookID] ?? shelved { json["readStatus"] = status }
             return .response(status: 200, body: try! JSONSerialization.data(withJSONObject: json))
         case "PUT":
             guard let percent = (request.json?["fileProgress"] as? [String: any Sendable])?["progressPercent"] as? Double

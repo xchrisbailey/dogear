@@ -96,6 +96,11 @@ final class FakeGrimmory: Sendable {
         state.withLock { $0.overrides.append((method, pathPrefix, reply)) }
     }
 
+    /// Forgets the requests recorded so far, which an attempt made while unreachable otherwise leaves.
+    func clearRequests() {
+        state.withLock { $0.requests = [] }
+    }
+
     /// The Server answers for itself again.
     func clearAnswers() {
         state.withLock { $0.overrides = [] }
