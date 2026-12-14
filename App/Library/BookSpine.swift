@@ -40,15 +40,21 @@ extension View {
     }
 }
 
+/// Dulling, darkening and standing the Book back are the receded look, and they carry it alone: it
+/// keeps full opacity, which is what tells it from a Book Dogear can't open, dimmed to 0.92 under
+/// kraft paper or as a cassette it can't play at 0.7. Increase Contrast deepens the recession
+/// rather than fading the Book, so the two looks stay apart there too.
 private struct Receded: ViewModifier {
     let isFinished: Bool
 
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func body(content: Content) -> some View {
+        let increased = contrast == .increased
         content
-            .saturation(isFinished ? 0.15 : 1)
-            .brightness(isFinished ? -0.18 : 0)
+            .saturation(isFinished ? (increased ? 0.08 : 0.15) : 1)
+            .brightness(isFinished ? (increased ? -0.24 : -0.18) : 0)
             .scaleEffect(isFinished ? 0.93 : 1, anchor: .bottom)
-            .opacity(isFinished ? 0.85 : 1)
     }
 }
 
@@ -61,7 +67,7 @@ struct BookSpine: View {
     let spine: Spine
     /// nil when the Book was never read.
     let throughBook: Double?
-    /// How the Book is doing: only a Book in progress carries the ribbon, and a finished one recedes.
+    /// Which Book shows as finished: only one in progress carries the ribbon.
     let shelfState: ShelfState
     let download: ShelfDownload
     let library: Library
@@ -162,7 +168,7 @@ struct BookSpine: View {
         .overlay(alignment: .top) { Color.white.opacity(0.18).frame(height: 1) }
         .clipShape(.rect(topLeadingRadius: 6, bottomLeadingRadius: 2, bottomTrailingRadius: 2, topTrailingRadius: 6))
         .overlay(alignment: .top) {
-            if shelfState == .inProgress, throughBook != nil {
+            if shelfState.showsProgress, throughBook != nil {
                 Ribbon()
                     .fill(LinearGradient(colors: [Theme.ribbonDark, Theme.ribbon, Theme.ribbonDark], startPoint: .leading, endPoint: .trailing))
                     .frame(width: 7, height: 26)
@@ -239,10 +245,10 @@ struct BookSpine: View {
         var parts = [book.title]
         if !book.authors.isEmpty { parts.append(book.authors.formatted(.list(type: .and))) }
         parts.append(contentsOf: BookFormats.labels(for: book.files))
-        if shelfState == .inProgress, let throughBook {
+        if shelfState.showsProgress, let throughBook {
             parts.append("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) read")
         }
-        if shelfState == .finished { parts.append(book.finishedWord) }
+        if shelfState == .finished { parts.append(book.finishedWord(showing: .ebooks)) }
         if let spoken = download.spoken { parts.append(spoken) }
         return parts.joined(separator: ", ")
     }

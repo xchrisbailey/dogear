@@ -37,10 +37,9 @@ extension Book {
     /// has no line. The ebooks' line comes from whichever of its Book files was read most recently.
     public func formatProgress(including positions: [Position] = []) -> [FormatProgress] {
         FormatProgress.Kind.allCases.compactMap { kind in
-            let fileIDs = Set(files.filter { kind.formats.contains($0.format) }.map(\.id))
-            let local = positions
-                .filter { fileIDs.contains($0.bookFileID) }
-                .max { $0.recordedAt < $1.recordedAt }
+            let local = newestPosition(
+                in: Set(files.filter { kind.formats.contains($0.format) }.map(\.id)), including: positions
+            )
             let server = switch kind {
             case .read: serverEbookProgress
             case .listened: serverAudiobookProgress

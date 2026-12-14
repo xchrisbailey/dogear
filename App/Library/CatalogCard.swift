@@ -6,21 +6,20 @@ import SwiftUI
 struct CatalogCard: View {
     let book: Book
     let library: Library
-    /// The formats the reader has started, each with how far in.
     let progress: [FormatProgress]
     /// Grimmory's Reading status as the card names it, which a mark made here changes.
     let statusName: String
-    /// How the shelf shows the Book, which decides the mark the button offers.
+    /// How the shelf shows the Book, which decides which marks it offers.
     let shelfState: ShelfState
     /// The Book files that can be opened, one per format.
     let openable: [BookFile]
     @Binding var downloadProblem: String?
-    /// Marks the Book finished or unread, and its label is the one offered for `shelfState`.
+    /// Marks the Book, with one of the marks it offers.
     let mark: (ReadingMark) -> Void
     let open: (BookFile) -> Void
     let putBack: () -> Void
 
-    private var markAction: ReadingMark { book.mark(showing: shelfState) }
+    private var marks: [ReadingMark] { book.marks(showing: shelfState) }
 
     @Environment(AppModel.self) private var model
 
@@ -82,8 +81,10 @@ struct CatalogCard: View {
                         }
                         DownloadMenu(book: book, problem: $downloadProblem)
                             .buttonStyle(OutlinedActionStyle())
-                        Button(markAction.name) { mark(markAction) }
-                            .buttonStyle(OutlinedActionStyle())
+                        ForEach(marks, id: \.self) { action in
+                            Button(action.name) { mark(action) }
+                                .buttonStyle(OutlinedActionStyle())
+                        }
                     }
                 }
                 .padding(20)

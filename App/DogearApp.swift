@@ -234,10 +234,16 @@ final class AppModel {
     /// Failures leave the Outbox and the queued marks as they are for the next try; the indicator
     /// shows what's waiting. Afterwards the Server's continue rows include what was just sent.
     func flushOutbox() async {
-        try? await positions?.flushOutbox(to: sharedPositions)
-        // The marks go after the Positions: a Position moves the Reading status a mark is compared
-        // against, so the Server has to have the reading before the mark arrives.
-        try? await library?.flushMarks(to: sharedPositions)
+        var positionsSent = true
+        do {
+            try await positions?.flushOutbox(to: sharedPositions)
+        } catch {
+            positionsSent = false
+        }
+        // The marks go after the Positions: each save moves the Reading status a mark is compared
+        // against, so a flush that stopped partway (offline, signed out or rate-limited) keeps the
+        // marks waiting for the next try with the rest.
+        if positionsSent { _ = try? await library?.flushMarks(to: sharedPositions) }
         try? await library?.refreshContinueRows()
         await showReading()
     }
@@ -267,8 +273,7 @@ final class AppModel {
         }
     }
 
-    /// How much reading is waiting for the Server: Positions and marks together.
-    var unsentCount: Int { outboxCount + queuedMarks.count }
+    var waitingToSync: WaitingToSync { WaitingToSync(positions: outboxCount, marks: queuedMarks.count) }
 
     func signIn(address: String, username: String, password: String) async throws(SignInError) {
         session = try await account.signIn(address: address, username: username, password: password)

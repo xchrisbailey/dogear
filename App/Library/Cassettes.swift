@@ -10,7 +10,7 @@ struct CassetteCase: View {
     let book: Book
     /// nil when the Book was never played.
     let throughBook: Double?
-    /// How the Book is doing: only a Book in progress carries the progress bar, and a finished one recedes.
+    /// Which Book shows as finished: only one in progress carries the progress bar.
     let shelfState: ShelfState
     let download: ShelfDownload
 
@@ -41,7 +41,7 @@ struct CassetteCase: View {
     /// How far through, and the Download, along the foot of the case.
     private var marks: some View {
         HStack(spacing: 4) {
-            if shelfState == .inProgress, let throughBook {
+            if shelfState.showsProgress, let throughBook {
                 Capsule()
                     .fill(.black.opacity(0.18))
                     .frame(height: 3)
@@ -80,10 +80,10 @@ struct CassetteCase: View {
         var parts = [book.title]
         if !book.authors.isEmpty { parts.append(book.authors.formatted(.list(type: .and))) }
         parts.append(contentsOf: BookFormats.labels(for: book.files))
-        if shelfState == .inProgress, let throughBook {
+        if shelfState.showsProgress, let throughBook {
             parts.append("\(throughBook.formatted(.percent.precision(.fractionLength(0)))) played")
         }
-        if shelfState == .finished { parts.append(book.finishedWord) }
+        if shelfState == .finished { parts.append(book.finishedWord(showing: .audiobooks)) }
         if let spoken = download.spoken { parts.append(spoken) }
         return parts.joined(separator: ", ")
     }

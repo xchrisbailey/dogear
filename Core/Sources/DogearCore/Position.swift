@@ -52,11 +52,28 @@ public struct Position: Codable, Sendable, Equatable {
     public var location: Location
     /// Device time; the conflict rule (ADR 0002) compares it with the Server's `lastReadTime`.
     public var recordedAt: Date
+    /// Whether the Server is sent this Position: the reader moved here. A Position they landed on
+    /// when they opened the Book file is only saved here, since it's where they already were.
+    public var isShared: Bool
 
-    public init(bookFileID: Int, location: Location, recordedAt: Date) {
+    public init(bookFileID: Int, location: Location, recordedAt: Date, isShared: Bool = true) {
         self.bookFileID = bookFileID
         self.location = location
         self.recordedAt = recordedAt
+        self.isShared = isShared
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bookFileID, location, recordedAt, isShared
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bookFileID = try container.decode(Int.self, forKey: .bookFileID)
+        location = try container.decode(Location.self, forKey: .location)
+        recordedAt = try container.decode(Date.self, forKey: .recordedAt)
+        // Positions saved before Dogear kept this were all reading the Server was sent.
+        isShared = try container.decodeIfPresent(Bool.self, forKey: .isShared) ?? true
     }
 }
 

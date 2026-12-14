@@ -117,7 +117,6 @@ extension ReadingStatus {
 }
 
 extension ReadingMark {
-    /// The catalog card's button and the shelf's VoiceOver action.
     public var name: String {
         switch self {
         case .finished: "Mark as Finished"
@@ -128,7 +127,6 @@ extension ReadingMark {
 }
 
 extension FormatProgress.Kind {
-    /// What the catalog card calls the line.
     public var name: String {
         switch self {
         case .read: "Read"
@@ -145,6 +143,9 @@ extension BookKind {
         case .audiobooks: "Audio"
         }
     }
+
+    /// How a sentence names the format's Books: "No unread audiobooks here".
+    var pluralName: String { self == .audiobooks ? "audiobooks" : "Books" }
 }
 
 extension LibraryFilter {
@@ -157,12 +158,15 @@ extension LibraryFilter {
             case .ebooks: "No Books here"
             case .audiobooks: "No audiobooks here"
             }
-        case .notFinished: "No unfinished \(kind == .audiobooks ? "audiobooks" : "Books") here"
-        case .unread: "No unread \(kind == .audiobooks ? "audiobooks" : "Books") here"
-        case .inProgress: "No \(kind == .audiobooks ? "audiobooks" : "Books") in progress here"
-        case .finished: "No finished \(kind == .audiobooks ? "audiobooks" : "Books") here"
+        case .notFinished: "No unfinished \(kind.pluralName) here"
+        case .unread: "No unread \(kind.pluralName) here"
+        case .inProgress: "No \(kind.pluralName) in progress here"
+        case .finished: "No finished \(kind.pluralName) here"
         }
     }
+
+    /// Whether the filter is why a search that would otherwise show `results` Books shows none.
+    public func hidesSearchResults(from results: Int) -> Bool { self != .all && results > 0 }
 }
 
 extension Navigation {

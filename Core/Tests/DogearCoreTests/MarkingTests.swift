@@ -14,16 +14,18 @@ struct MarkingTests {
 
     // MARK: What the shelf and the card offer
 
-    /// Finished switches to Unread, since the same button undoes it. Until then the Book is marked
-    /// finished, or listened for a Book with nothing to read.
-    @Test func aBookOffersFinishedOrListenedUntilItIsFinishedThenUnread() {
-        #expect(book(files: [epub]).mark(showing: .untouched) == .finished)
-        #expect(book(files: [audiobook]).mark(showing: .untouched) == .listened)
+    /// A Book not finished is marked finished, or listened for one with nothing to read. One in
+    /// progress is also marked unread, so a Book finished elsewhere can be finished here too, and a
+    /// finished one is only marked unread.
+    @Test func aBookOffersFinishedAndUnreadAsTheReaderHasIt() {
+        #expect(book(files: [epub]).marks(showing: .untouched) == [.finished])
+        #expect(book(files: [audiobook]).marks(showing: .untouched) == [.listened])
         // A Book with both was read as much as listened to.
-        #expect(book(files: [epub, audiobook]).mark(showing: .untouched) == .finished)
-        #expect(book(files: [epub]).mark(showing: .inProgress) == .unread)
-        #expect(book(files: [audiobook]).mark(showing: .finished) == .unread)
-        #expect(book(files: [epub]).mark(showing: .finished) == .unread)
+        #expect(book(files: [epub, audiobook]).marks(showing: .untouched) == [.finished])
+        #expect(book(files: [epub]).marks(showing: .inProgress) == [.finished, .unread])
+        #expect(book(files: [audiobook]).marks(showing: .inProgress) == [.listened, .unread])
+        #expect(book(files: [audiobook]).marks(showing: .finished) == [.unread])
+        #expect(book(files: [epub]).marks(showing: .finished) == [.unread])
     }
 
     @Test func eachMarkSetsTheReadingStatusItNames() {
@@ -115,7 +117,7 @@ struct MarkingTests {
         let library = try await signedInLibrary(on: server, clock: clock)
         _ = try await library.refresh()
         let here = try positions(on: clock)
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.4)), bookFileID: 4, bookID: 4)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.4, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 4, bookID: 4)
         let before = await here.all()
 
         let marked = try #require(try await library.mark(.unread, of: 4))
@@ -134,7 +136,7 @@ struct MarkingTests {
         let library = try await signedInLibrary(on: server, clock: clock)
         let book = try #require(try await library.refresh().first)
         let here = try positions(on: clock)
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.4)), bookFileID: 4, bookID: 4)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch03.xhtml", throughChapter: 0.2, throughBook: 0.4, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 4, bookID: 4)
         #expect(book.shelfState(including: await here.all()) == .inProgress)
 
         let marked = try #require(try await library.mark(.read, of: 4))
@@ -143,7 +145,7 @@ struct MarkingTests {
 
         // Reading on after the mark is later still, so the ribbon comes back.
         clock.advance(by: 60)
-        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch04.xhtml", throughChapter: 0.3, throughBook: 0.5)), bookFileID: 4, bookID: 4)
+        try await here.record(.epub(EPUBLocation(href: "OEBPS/ch04.xhtml", throughChapter: 0.3, throughBook: 0.5, cfi: "epubcfi(/6/8!/4/2/1:0)")), bookFileID: 4, bookID: 4)
         #expect(marked.shelfState(including: await here.all()) == .inProgress)
     }
 
