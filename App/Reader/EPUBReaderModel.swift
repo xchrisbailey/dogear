@@ -41,10 +41,19 @@ final class EPUBReaderModel: EPUBNavigatorDelegate {
     var preferences: EPUBPreferences {
         didSet {
             moves.relocated()
-            navigator?.submitPreferences(preferences.onPaper)
+            submitResolvedPreferences()
             ReadingPreferences.save(preferences)
         }
     }
+
+    private struct ReaderLayout: Equatable {
+        var size: CGSize = .zero
+        var isWide = false
+        var fold: Fold?
+    }
+
+    private var readerLayout = ReaderLayout()
+    private var submittedTwoPages: Bool?
 
     private let bookFileID: Int
     private let epub: ServerEPUB
@@ -90,10 +99,12 @@ final class EPUBReaderModel: EPUBNavigatorDelegate {
             let publication = try await openPublication()
             self.publication = publication
             tableOfContents = (try? await publication.tableOfContents().get()) ?? []
+            let twoPages = showsTwoPages
+            submittedTwoPages = twoPages
             let navigator = try EPUBNavigatorViewController(
                 publication: publication,
                 initialLocation: await resumeLocation(in: publication),
-                config: .init(preferences: preferences.onPaper)
+                config: .init(preferences: preferences.forNavigator(twoPages: twoPages))
             )
             if let spine = await CFIBridge.spine(of: publication) {
                 bridge = CFIBridge(navigator: navigator, publication: publication, spine: spine)
@@ -176,24 +187,48 @@ final class EPUBReaderModel: EPUBNavigatorDelegate {
         navigator?.settings.readingProgression == .rtl
     }
 
-    /// Whether a reader `size` big shows two pages with the spine between them.
-    func showsTwoPages(in size: CGSize, isWide: Bool) -> Bool {
-        guard let settings = navigator?.settings, !settings.scroll else { return false }
-        return switch settings.columnCount {
-        case .two: true
-        case .one: false
-        case .auto: isWide && size.width > size.height
-        }
+    /// Whether the reader currently shows two pages with the spine between them.
+    var showsTwoPages: Bool {
+        showsTwoPages(in: readerLayout.size, isWide: readerLayout.isWide, fold: readerLayout.fold)
     }
 
-    /// How a page turn is shown, for a reader `size` big. Two pages show side by side when asked
-    /// for, or by themselves on a wide, landscape reader.
-    func turnStyle(in size: CGSize, isWide: Bool, reduceMotion: Bool) -> PageTurnStyle {
+    /// Whether a reader `size` big shows two pages with the spine between them.
+    func showsTwoPages(in size: CGSize, isWide: Bool, fold: Fold?) -> Bool {
+        let scrolls = navigator?.settings.scroll ?? (preferences.scroll ?? false)
+        return ReaderSpread(
+            choice: PageSpread(preferences).choice,
+            scrolls: scrolls,
+            width: size.width,
+            height: size.height,
+            isWide: isWide,
+            fold: fold
+        ).showsTwoPages
+    }
+
+    /// Updates the reader's frame and fold, resubmitting concrete column preferences only when
+    /// the resolved spread changes.
+    func updateLayout(size: CGSize, isWide: Bool, fold: Fold?) {
+        let next = ReaderLayout(size: size, isWide: isWide, fold: fold)
+        guard next != readerLayout else { return }
+        readerLayout = next
+        guard navigator != nil, showsTwoPages != submittedTwoPages else { return }
+        moves.relocated()
+        submitResolvedPreferences()
+    }
+
+    /// How a page turn is shown for the resolved spread.
+    func turnStyle(twoPages: Bool, reduceMotion: Bool) -> PageTurnStyle {
         guard let navigator else { return .none }
         return PageTurnStyle(
-            scrolls: navigator.settings.scroll, pagesSideBySide: showsTwoPages(in: size, isWide: isWide),
+            scrolls: navigator.settings.scroll, pagesSideBySide: twoPages,
             fixedLayout: publication?.metadata.layout == .fixed, reduceMotion: reduceMotion
         )
+    }
+
+    private func submitResolvedPreferences() {
+        let twoPages = showsTwoPages
+        submittedTwoPages = twoPages
+        navigator?.submitPreferences(preferences.forNavigator(twoPages: twoPages))
     }
 
     /// The page is being laid out again: its size changed or the app came back.
