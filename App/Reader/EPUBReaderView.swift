@@ -63,31 +63,45 @@ struct EPUBReaderView: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch model.state {
-        case .opening:
-            ProgressView("Opening…")
-                .tint(.white)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case let .failed(message):
-            ContentUnavailableView("Can't open this Book", systemImage: "exclamationmark.triangle", description: Text(message))
-                .environment(\.colorScheme, .dark)
-        case let .reading(navigator):
-            let paper = ReaderPaper(model.preferences.theme ?? .light)
-            GeometryReader { geometry in
-                let style = model.turnStyle(in: geometry.size, isWide: horizontalSizeClass == .regular, reduceMotion: reduceMotion)
-                OpenBook(paper: paper, showsPageEdges: style != .none, spineInMiddle: model.showsTwoPages(in: geometry.size, isWide: horizontalSizeClass == .regular)) {
-                    VStack(spacing: 0) {
-                        BookPages(navigator: navigator, style: style, toggleControls: model.toggleControls) { model.pageMoved($0) }
-                            // Rotation and spreads resize the page, and Readium reports where it lands.
-                            .onGeometryChange(for: CGSize.self, of: \.size) { _ in model.relocated() }
-                        Folio(model: model, ink: SwiftUI.Color(hex: paper.ink))
+        GeometryReader { geometry in
+            let isWide = horizontalSizeClass == .regular
+            let fold = geometry.fold
+            let frame = ReaderFrame(size: geometry.size, isWide: isWide, fold: fold)
+            Group {
+                switch model.state {
+                case .opening:
+                    ProgressView("Opening…")
+                        .tint(.white)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case let .failed(message):
+                    ContentUnavailableView("Can't open this Book", systemImage: "exclamationmark.triangle", description: Text(message))
+                        .environment(\.colorScheme, .dark)
+                case let .reading(navigator):
+                    let paper = ReaderPaper(model.preferences.theme ?? .light)
+                    let twoPages = model.showsTwoPages(in: geometry.size, isWide: isWide, fold: fold)
+                    let style = model.turnStyle(twoPages: twoPages, reduceMotion: reduceMotion)
+                    OpenBook(paper: paper, showsPageEdges: style != .none, spineInMiddle: twoPages) {
+                        VStack(spacing: 0) {
+                            BookPages(navigator: navigator, style: style, toggleControls: model.toggleControls) { model.pageMoved($0) }
+                                // Rotation and spreads resize the page, and Readium reports where it lands.
+                                .onGeometryChange(for: CGSize.self, of: \.size) { _ in model.relocated() }
+                            Folio(model: model, ink: SwiftUI.Color(hex: paper.ink))
+                        }
                     }
+                    .environment(\.layoutDirection, model.isRightToLeft ? .rightToLeft : .leftToRight)
                 }
             }
-            .environment(\.layoutDirection, model.isRightToLeft ? .rightToLeft : .leftToRight)
+            .onAppear { model.updateLayout(size: frame.size, isWide: frame.isWide, fold: frame.fold) }
+            .onChange(of: frame) { _, next in model.updateLayout(size: next.size, isWide: next.isWide, fold: next.fold) }
         }
     }
+}
+
+private struct ReaderFrame: Equatable {
+    let size: CGSize
+    let isWide: Bool
+    let fold: Fold?
 }
 
 /// The line at the foot of the page, like a printed folio: the Chapter, and how far through it
