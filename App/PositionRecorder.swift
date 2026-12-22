@@ -17,12 +17,13 @@ final class PositionRecorder {
 
     /// Saves where the reader is. `share` adds it to the Outbox and then runs `afterSharing`;
     /// otherwise it's where they landed on opening, which they already were.
+    @discardableResult
     func record(
         bookFileID: Int, share: Bool,
         location: @escaping () async -> Position.Location,
         afterSharing: @escaping () async -> Void = {}
-    ) {
-        recording = Task { [previous = recording, positions, sharedPositions, bookID] in
+    ) -> Task<Void, Never> {
+        let task = Task { [previous = recording, positions, sharedPositions, bookID] in
             let location = await location()
             await previous?.value
             guard let positions else {
@@ -40,6 +41,8 @@ final class PositionRecorder {
                 _ = try? await positions.recordLanding(location, bookFileID: bookFileID)
             }
         }
+        recording = task
+        return task
     }
 
     /// Waits for every Position recorded so far to be saved.
