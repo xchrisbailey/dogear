@@ -55,6 +55,7 @@ final class AudiobookPlayerModel {
     /// Set when an interruption (a call, Siri) stopped playback, so its end can resume it.
     private var interruptedWhilePlaying = false
     private var lastTick: ContinuousClock.Instant?
+    private var flushThrottle = AudiobookFlushThrottle()
     private let recorder: PositionRecorder
     private var artwork: MPMediaItemArtwork?
     /// While an item is rebuilt or a seek lands, the player reports times and pauses that aren't
@@ -119,7 +120,7 @@ final class AudiobookPlayerModel {
         observeSession()
         configureRemoteCommands()
         state = .ready
-        record(share: false)
+        record(.landing)
         streams = Task { [audiobook] in
             for await stream in await audiobook.streamUpdates() {
                 self.streamChanged(to: stream, hasWorkingItems: self.player.currentItem != nil)
@@ -164,7 +165,7 @@ final class AudiobookPlayerModel {
 
     func seek(to time: Duration) {
         move(to: time)
-        record(share: true)
+        record(.immediate)
     }
 
     /// Back in the app: if the listener listened on elsewhere meanwhile, moves there rather than
@@ -325,7 +326,7 @@ final class AudiobookPlayerModel {
         player.removeAllItems()
         isPlaying = false
         problem = "Playback stopped: couldn't stream this audiobook. Check your connection and try again."
-        record(share: true)
+        record(.stopped)
         updateNowPlaying()
     }
 
@@ -341,11 +342,13 @@ final class AudiobookPlayerModel {
         timeObservers.append(player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { @Sendable [weak self] time in
             MainActor.assumeIsolated { self?.tick(time) }
         })
-        // Saved every few seconds while playing, as Grimmory's web player does.
+        // Local Positions and the Outbox update every 5 seconds while playing; Server flushes
+        // are throttled by `flushThrottle` to avoid hammering Hardcover sync. Active audio keeps
+        // the app running, so periodic saves do not request background time.
         timeObservers.append(player.addPeriodicTimeObserver(forInterval: Self.saveInterval, queue: .main) { @Sendable [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isPlaying, self.repositioning == 0 else { return }
-                self.record(share: true)
+                self.record(.periodic)
             }
         })
         failureObserver = NotificationCenter.default.addObserver(
@@ -380,7 +383,7 @@ final class AudiobookPlayerModel {
         isPlaying = playing
         lastTick = playing ? .now : nil
         updateNowPlaying()
-        if !playing { record(share: true) }
+        if !playing { record(.stopped) }
     }
 
     // MARK: Interruptions and headphones
@@ -422,14 +425,43 @@ final class AudiobookPlayerModel {
 
     // MARK: Positions
 
-    private func record(share: Bool) {
+    private enum SaveKind {
+        /// Where the listener opened the audiobook: saved on the device, not added to the Outbox.
+        case landing
+        /// Periodic playback tick: updates the device and Outbox, flushes when the throttle allows.
+        case periodic
+        /// User seek, skip, Chapter or Track jump: flushes at once.
+        case immediate
+        /// Playback stopped (pause, failure, eject): flushes at once with iOS background time.
+        case stopped
+    }
+
+    private func record(_ kind: SaveKind) {
         guard let info else { return }
         let location = Position.Location.audiobook(info.location(at: currentTime))
-        recorder.record(bookFileID: info.bookFileID, share: share) {
+        let share = kind != .landing
+        let flush: Bool
+        switch kind {
+        case .landing:
+            flush = false
+        case .periodic:
+            flush = flushThrottle.shouldFlushPeriodic(at: .now)
+        case .immediate, .stopped:
+            flushThrottle.flushed(at: .now)
+            flush = true
+        }
+        let saving = recorder.record(bookFileID: info.bookFileID, share: share) {
             location
         } afterSharing: { [positions, sharedPositions] in
+            guard flush, let positions, let sharedPositions else { return }
             // Failures stay in the Outbox. A refresh here also hands the player a new token.
-            if let positions, let sharedPositions { try? await positions.flushOutbox(to: sharedPositions) }
+            try? await positions.flushOutbox(to: sharedPositions)
+        }
+        if kind == .stopped {
+            // Synchronously claim background time before iOS can suspend the app once audio stops.
+            BackgroundTime.finish("Send audiobook position") {
+                await saving.value
+            }
         }
     }
 
@@ -438,7 +470,7 @@ final class AudiobookPlayerModel {
         if isPlaying || player.currentItem != nil {
             player.pause()
             isPlaying = false
-            record(share: true)
+            record(.stopped)
         }
         streams?.cancel()
         for observer in timeObservers { player.removeTimeObserver(observer) }
