@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="{{ $site.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ $page.title }}</title>
+  <meta name="theme-color" content="#efe5d2">
+  <marrow:seo />
+  <link rel="icon" type="image/png" href="<marrow:asset src='favicon.png' />">
+  <link rel="apple-touch-icon" href="<marrow:asset src='apple-touch-icon.png' />">
+  <marrow:style src="style.css" />
+</head>
+<body>
+  {{{ $page.content }}}
+</body>
+</html>
