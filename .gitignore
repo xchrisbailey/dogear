@@ -12,3 +12,7 @@ Dogear.xcodeproj/project.xcworkspace/xcshareddata/*
 !Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
 Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 !Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+# Landing page build output
+site/public/
+site/.marrow/

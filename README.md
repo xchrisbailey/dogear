@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/icon.png" alt="Dogear app icon" width="128" height="128">
+  <img src="site/assets/icon.png" alt="Dogear app icon" width="128" height="128">
 </p>
 
 <h1 align="center">Dogear</h1>
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="site/walnut-and-paper.jpg" alt="The Walnut & Paper design board: a wooden bookshelf library and a pocket cassette player" width="720">
+  <img src="site/assets/walnut-and-paper.jpg" alt="The Walnut & Paper design board: a wooden bookshelf library and a pocket cassette player" width="720">
 </p>
 
 Dogear signs in to your Grimmory server, shows your library on a walnut bookshelf, and lets you read or listen with offline downloads. Your position stays in step with Grimmory's web reader in both directions, so you can start a chapter on your laptop and finish it on your phone.
@@ -103,7 +103,7 @@ Shared vocabulary (Book, Book file, Position, Shared position, Outbox and so on)
 
 ## Landing page
 
-[dogear.srcery.computer](https://dogear.srcery.computer) is a static page in `site/`, published to GitHub Pages by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main` that touches it.
+[dogear.srcery.computer](https://dogear.srcery.computer) is built with [Marrow](https://github.com/xchrisbailey/marrow) from `site/`, and published to GitHub Pages by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main` that touches it.
 
 ## Acknowledgements
 
