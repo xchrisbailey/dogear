@@ -15,4 +15,4 @@ Dogear.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 
 # Landing page build output
 site/public/
-site/.marrow/
+site/.rubric/

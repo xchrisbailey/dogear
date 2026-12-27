@@ -103,7 +103,7 @@ Shared vocabulary (Book, Book file, Position, Shared position, Outbox and so on)
 
 ## Landing page
 
-[dogear.srcery.computer](https://dogear.srcery.computer) is built with [Marrow](https://github.com/xchrisbailey/marrow) from `site/`, and published to GitHub Pages by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main` that touches it.
+[dogear.srcery.computer](https://dogear.srcery.computer) is built with [Rubric](https://github.com/xchrisbailey/rubric) from `site/`, and published to GitHub Pages by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main` that touches it.
 
 ## Acknowledgements
 
