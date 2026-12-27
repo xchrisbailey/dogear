@@ -1,0 +1,21 @@
+[site]
+title = "Dogear"
+url = "https://dogear.srcery.computer/"
+lang = "en"
+description = "Dogear is a native iPhone and iPad app for reading ebooks and listening to audiobooks from your self-hosted Grimmory server, with offline downloads and progress that stays in step with Grimmory's web reader."
+repo = "https://github.com/xchrisbailey/dogear"
+
+[build]
+out_dir = "public"
+minify = false
+drafts = false
+
+[sitemap]
+enabled = true
+path = "/sitemap.xml"
+
+[robots]
+enabled = true
+sitemap = true
+allow = ["/"]
+disallow = []
